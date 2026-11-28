@@ -42,7 +42,7 @@ def _chat(messages: list[dict]) -> str:
     req = urllib.request.Request(f"{OLLAMA_URL}/api/chat", data=body,
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
+        with urllib.request.urlopen(req, timeout=600) as resp:
             return json.loads(resp.read())["message"]["content"]
     except (urllib.error.URLError, TimeoutError, KeyError) as e:
         raise ExtractionError(
