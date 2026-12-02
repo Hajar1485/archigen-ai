@@ -88,17 +88,47 @@ def test_infeasible_program_raises():
 
 
 def test_generate_plan_end_to_end(monkeypatch, program):
-    monkeypatch.setattr(planner, "extract_requirements",
-                        lambda text: Requirements.model_validate(program))
-    finished(generate_plan("maison de 100 m2"))
+    monkeypatch.setattr(planner, "extract_with_notes",
+                        lambda text: (Requirements.model_validate(program), []))
+    plan = generate_plan("maison de 100 m2")
+    finished(plan)
+    assert "warnings" not in plan      # programme réalisable : rien à signaler
 
 
 def test_generate_plan_infeasible_is_503_style(monkeypatch):
     req = Requirements(target_total_area=100, max_building_width=3, rooms=[
         dict(id="living", type="living"), dict(id="bed1", type="bedroom")])
-    monkeypatch.setattr(planner, "extract_requirements", lambda text: req)
+    monkeypatch.setattr(planner, "extract_with_notes", lambda text: (req, []))
     with pytest.raises(ModuleUnavailable):
         generate_plan("x")
+
+
+def test_unmet_relation_is_reported_with_room_names():
+    # Séjour (sud) et chambre (nord, côté nuit) sont toujours séparés par le couloir.
+    req = Requirements(target_total_area=70, rooms=[
+        dict(id="living", type="living", orientation_preference="S"),
+        dict(id="bed1", type="bedroom"), dict(id="bath", type="bathroom")],
+        relationships=[dict(room_ids=["living", "bed1"], kind="adjacent", strength="mandatory")])
+    plan = plan_from_requirements(req)
+    finished(plan)
+    assert any("Adjacence" in w and "Séjour" in w and "Chambre" in w and "exigée" in w
+               for w in plan["warnings"]), plan["warnings"]
+
+
+def test_notes_from_extraction_are_kept_in_warnings(program):
+    plan = plan_from_requirements(Requirements.model_validate(program), ["Relation ignorée : test."])
+    assert plan["warnings"] == ["Relation ignorée : test."]
+
+
+def test_stated_areas_above_total_are_reported():
+    req = Requirements(target_total_area=60, rooms=[
+        dict(id="living", type="living", target_area=40),
+        dict(id="kitchen", type="kitchen", target_area=15),
+        dict(id="bed1", type="bedroom", target_area=15),
+        dict(id="bath", type="bathroom", target_area=10)])
+    plan = plan_from_requirements(req)
+    finished(plan)
+    assert any("somme des surfaces" in w and "(80 m²)" in w and "(60 m²)" in w for w in plan["warnings"]), plan["warnings"]
 
 
 def test_llm_style_exact_areas_are_tolerated():
