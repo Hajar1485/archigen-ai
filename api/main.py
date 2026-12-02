@@ -158,7 +158,12 @@ def module_result(fn, source: str, *args):
     report = validate_geometry(plan)
     if report.errors:
         return geometry_error(report.errors, module_output=True)
-    return {"plan": plan.model_dump(mode="json"), "seconds": round(time.perf_counter() - started, 3)}
+    result = {"plan": plan.model_dump(mode="json"), "seconds": round(time.perf_counter() - started, 3)}
+    # Avertissements facultatifs du producteur (contraintes non respectées, valeurs corrigées).
+    warnings = payload.get("warnings")
+    if isinstance(warnings, list) and warnings:
+        result["warnings"] = [str(w) for w in warnings][:20]
+    return result
 
 
 class GenerateRequest(BaseModel):
