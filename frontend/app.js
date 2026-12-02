@@ -14,12 +14,19 @@ function el(tag, attrs = {}, text) {
 }
 
 // ---------- appels API & erreurs ----------
+const clock = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+
 async function api(path, options = {}) {
   let resp;
+  const started = Date.now();
   try {
     resp = await fetch(path, options);
   } catch {
-    throw new Error("Serveur injoignable. Vérifiez que l'API est lancée.");
+    const elapsed = Date.now() - started;
+    // Une coupure après plusieurs minutes vient souvent d'une requête trop longue, pas d'un serveur éteint.
+    throw new Error(elapsed > 60000
+      ? `Connexion interrompue après ${clock(elapsed)} : la requête a peut-être dépassé le délai accepté par le navigateur. Vérifiez que l'API tourne, puis réessayez.`
+      : "Serveur injoignable. Vérifiez que l'API est lancée.");
   }
   let body = null;
   try { body = await resp.json(); } catch { /* corps non JSON */ }
@@ -66,14 +73,47 @@ async function loadStatus() {
 }
 
 // ---------- plan : chargement et rendu 2D ----------
+function showWarnings(list = []) {
+  const ul = $("plan-warnings");
+  ul.replaceChildren(...list.map((w) => el("li", {}, w)));
+  ul.hidden = list.length === 0;
+}
+
 function setPlan(plan) {
   $("viewer-example").value = "";
+  showWarnings();
   currentPlan = plan;
   $("plan-json").value = JSON.stringify(plan, null, 2);
   renderPlan(plan);
   const area = plan.rooms.reduce((s, r) => s + r.w * r.h, 0);
   $("plan-info").textContent = `${plan.rooms.length} pièces, ${plan.walls.length} murs, ${plan.openings.length} ouvertures — ${area.toFixed(1)} m² au total`;
   document.dispatchEvent(new CustomEvent("plan-changed", { detail: plan })); // point d'accroche pour la 3D (Personne 2)
+}
+
+// Nom de la pièce, réduit ou coupé en deux lignes pour tenir dans sa largeur (~0,55 em par lettre).
+function roomLabel(svg, r) {
+  const name = r.name || r.id;
+  const fit = (s) => (0.9 * r.w) / (s.length * 0.55);
+  let lines = [name];
+  let size = Math.min(0.45, fit(name));
+  if (size < 0.3 && name.includes(" ")) {
+    const words = name.split(" "), cut = Math.ceil(words.length / 2);
+    lines = [words.slice(0, cut).join(" "), words.slice(cut).join(" ")];
+    size = Math.min(0.45, fit(lines.reduce((a, b) => (a.length >= b.length ? a : b))));
+  }
+  size = Math.max(size, 0.2);
+  const x = r.x + r.w / 2, y = -(r.y + r.h / 2) - ((lines.length - 1) * size * 1.1) / 2;
+  const text = document.createElementNS(SVGNS, "text");
+  text.setAttribute("font-size", size);
+  text.setAttribute("text-anchor", "middle");
+  lines.forEach((line, i) => {
+    const span = document.createElementNS(SVGNS, "tspan");
+    span.setAttribute("x", x);
+    span.setAttribute("y", y + i * size * 1.1);
+    span.textContent = line;
+    text.append(span);
+  });
+  svg.append(text);
 }
 
 function renderPlan(plan) {
@@ -91,7 +131,7 @@ function renderPlan(plan) {
   };
   for (const r of plan.rooms) {
     add("rect", { x: r.x, y: -(r.y + r.h), width: r.w, height: r.h, fill: "#e9f0fb", stroke: "#8aa0c4", "stroke-width": 0.05 });
-    add("text", { x: r.x + r.w / 2, y: -(r.y + r.h / 2), "font-size": 0.45, "text-anchor": "middle" }, r.name || r.id);
+    roomLabel(svg, r);
   }
   const walls = Object.fromEntries(plan.walls.map((w) => [w.id, w]));
   for (const w of plan.walls)
@@ -119,9 +159,26 @@ $("btn-validate").onclick = (e) => guarded(e.target, async () => {
   const result = await postJSON("/api/plan/validate?normalized=true", plan);
   setPlan(result.plan);
 });
+// Message et chronomètre pendant un calcul long ; renvoie la fonction qui les retire.
+function showWait(button, box, timer) {
+  const label = button.textContent, started = Date.now();
+  const tick = () => { timer.textContent = `(${clock(Date.now() - started)})`; };
+  button.textContent = "Génération en cours…";
+  box.hidden = false;
+  tick();
+  const id = setInterval(tick, 1000);
+  return () => { clearInterval(id); box.hidden = true; button.textContent = label; };
+}
+
 $("btn-generate").onclick = (e) => guarded(e.target, async () => {
-  const r = await postJSON("/api/plan/generate", { text: $("nl-text").value });
-  setPlan(r.plan);
+  const stopWait = showWait(e.target, $("gen-status"), $("gen-timer"));
+  try {
+    const r = await postJSON("/api/plan/generate", { text: $("nl-text").value });
+    setPlan(r.plan);
+    showWarnings(r.warnings);
+  } finally {
+    stopWait();
+  }
 });
 $("btn-import").onclick = (e) => guarded(e.target, async () => {
   const f = $("img-file").files[0];

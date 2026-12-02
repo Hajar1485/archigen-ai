@@ -144,6 +144,15 @@ def test_module_valid_output_passes(monkeypatch):
     assert r.status_code == 200 and len(r.json()["plan"]["rooms"]) == 5
 
 
+def test_module_warnings_are_forwarded_but_not_part_of_the_plan(monkeypatch):
+    from api import modules
+    monkeypatch.setattr(modules, "load", lambda name: (lambda *a: {**EXAMPLE, "warnings": ["a", "b"]}))
+    body = client.post("/api/plan/generate", json={"text": "maison simple"}).json()
+    assert body["warnings"] == ["a", "b"] and "warnings" not in body["plan"]
+    monkeypatch.setattr(modules, "load", lambda name: (lambda *a: EXAMPLE))
+    assert "warnings" not in client.post("/api/plan/generate", json={"text": "maison simple"}).json()
+
+
 def test_js_served_with_javascript_mime():
     ct = client.get("/app.js").headers["content-type"]
     assert "javascript" in ct, ct
