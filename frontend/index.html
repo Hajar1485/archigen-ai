@@ -70,6 +70,7 @@
         <label>Description en langage naturel <small>(module Personne 1)</small></label>
         <textarea id="nl-text" rows="4" placeholder="Maison de 3 chambres, séjour ouvert sur la cuisine, terrain 20 x 15 m…"></textarea>
         <button id="btn-generate">Générer le plan</button>
+        <p id="gen-status" class="muted" role="status" hidden>Génération en cours… <span id="gen-timer" aria-hidden="true"></span></p>
 
         <label>Ou importer une image de plan <small>(module Personne 2)</small></label>
         <input type="file" id="img-file" accept="image/png,image/jpeg">
@@ -87,6 +88,7 @@
         <h2>Aperçu 2D</h2>
         <div id="plan-view" class="plan-view"><p class="muted">Aucun plan chargé.</p></div>
         <div id="plan-info" class="muted"></div>
+        <ul id="plan-warnings" class="warnings" hidden></ul>
       </div>
     </div>
   </section>

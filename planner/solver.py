@@ -95,6 +95,7 @@ class Layout:
     types: dict[str, str]        # ordre = ordre du programme, couloir inclus
     passages: list[tuple[str, str]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    unmet: list[tuple[str, str, str, str]] = field(default_factory=list)  # (kind, a, b, strength)
     status: str = ""
     seconds: float = 0.0
 
@@ -334,3 +335,4 @@ def _relations(layout: Layout, req: Requirements) -> None:
                 layout.passages.append((a, b))
         else:
             layout.notes.append(f"Relation {rel.kind} {a}-{b} non satisfaite ({rel.strength}).")
+            layout.unmet.append((rel.kind, a, b, rel.strength))
