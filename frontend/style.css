@@ -37,3 +37,6 @@ th, td { border-bottom:1px solid var(--line); padding:5px 8px; text-align:right;
 th:first-child, td:first-child { text-align:left; }
 tr.sel td { font-weight:600; background:#eef4ff; }
 footer { text-align:center; color:var(--muted); font-size:12px; padding:20px; }
+
+.source-choice { display:block; margin:.6rem 0; font-weight:600; }
+.source-choice select { display:block; margin-top:.25rem; max-width:100%; }

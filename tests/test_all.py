@@ -122,7 +122,7 @@ def test_missing_modules_give_503_not_crash():
     if r.status_code == 503:
         assert r.json()["error"]["code"] == "module_unavailable"
     r = client.post("/api/plan/import", files={"image": ("p.png", b"\x89PNG", "image/png")})
-    assert r.status_code in (200, 503)
+    assert r.status_code in (200, 422, 503)   # 422 : image illisible ou échelle absente (module disponible)
 
 
 def test_import_rejects_wrong_type():

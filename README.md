@@ -16,7 +16,7 @@ Image → segmentation → vectorisation → topologie → calibration métrique
 | | Modules | Dossier | État |
 |---|---|---|---|
 | Personne 1 | NLP + génération de plans 2D (LLM, OR-Tools, Shapely) | `planner/` | à intégrer |
-| Personne 2 | Import de plan (CubiCasa5K) + reconstruction 3D (Three.js) | `plan_import/`, `frontend/viewer/` | Vue 3D implémentée et testée localement. Import à développer. |
+| Personne 2 | Import de plan (CubiCasa5K) + reconstruction 3D (Three.js) | `plan_import/`, `frontend/viewer/` | Vue 3D implémentée et testée localement. Import d'image : première version classique (traits sombres, pièces rectangulaires) ; segmentation CubiCasa5K à développer. |
 | Personne 3 | Thermique (UCI) + application web + API + intégration | `thermal/`, `api/`, `frontend/`, `common/`, `tests/` | fonctionnel |
 
 ## Structure du dépôt
@@ -95,6 +95,8 @@ La V1 intégrée dans `main` sert de base à cette phase. `common/schema.py` dé
 | `POST /api/thermal/predict` | 8 variables UCI → chauffage + refroidissement |
 | `POST /api/thermal/predict-plan` | JSON commun → variables calculées → prédiction |
 | `GET /api/thermal/metrics`, `/domain` | métriques, domaine de validité |
+
+Les routes thermiques acceptent `?source=uci` (défaut) ou `?source=synthetic` (maisons de plain-pied synthétiques, voir `docs/integration.md`).
 
 Erreurs : `{"error": {"code", "message", ...}}` (422 requête invalide, 502 sortie de module non conforme, 503 module/modèle indisponible).
 

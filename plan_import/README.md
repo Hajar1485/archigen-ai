@@ -1,22 +1,30 @@
-# plan_import : import de plan + 3D (Personne 2)
+# plan_import : image de plan → Plan JSON commun
 
-À fournir : un module importable `plan_import` exposant
+`import_plan(image: bytes, known_dimension_m: float | None) -> dict` est implémenté dans `__init__.py`
+(première version, traitement d'image classique, sans réseau de neurones).
 
-```python
-def import_plan(image: bytes, known_dimension_m: float | None) -> dict:
-    """Image PNG/JPEG d'un plan -> JSON commun (voir common/schema.py), échelle fixée par une dimension connue."""
-```
+## Ce qui est géré
+Image PNG/JPEG d'un plan **propre** : traits sombres sur fond clair (le fond sombre est inversé), vue de dessus
+alignée sur l'image, pièces rectangulaires fermées, portes et fenêtres dessinées comme des interruptions du trait de mur
+(jusqu'à 2,5 m). Le texte et les petites marques sont ignorés.
 
-Remplacer ce README par `__init__.py`. La sortie est validée par l'API contre `common.schema.Plan`.
-Responsabilités : prétraitement, segmentation CubiCasa5K (murs, portes, fenêtres), extraction géométrique. La vue Three.js dans `frontend/viewer/` consomme déjà le plan courant via `plan-changed` dans `#view3d`.
+## Convention d'échelle
+`known_dimension_m` = **largeur extérieure du bâtiment** (bord extérieur des murs, de gauche à droite). Cette
+convention fournit l'association longueur réelle ↔ deux points de l'image que la signature seule ne porte pas ; elle est
+consignée dans `import_metadata.scale_provenance`. Le haut de l'image est supposé être le nord (`orientation_status="assumed"`).
+Sans cette dimension, l'API répond `422 invalid_image`.
 
+## Étapes
+Seuillage d'Otsu → murs (pixels sombres) → comblement des interruptions dans l'alignement des murs → pièces = zones
+claires fermées, remplacées par leur rectangle → murs extérieurs et cloisons déduits des écarts entre pièces (grille de
+1 cm, faces et axes alignés : le profil `completed=true` est valide) → ouvertures = interruptions comblées.
 
-## Échelle et sortie du module
+## Limites connues (renvoyées dans `warnings`)
+- Pièces en L ou courbes : approchées par leur rectangle englobant ; en cas de chevauchement, une des zones est ignorée.
+- Toute ouverture en façade est prise pour une **fenêtre** : la porte d'entrée n'est pas distinguée.
+- Types de pièces inconnus (`other`), noms « Pièce n ». Pas de lecture des cotes ni du texte.
+- Photos, plans scannés inclinés, plans hachurés ou très annotés : non gérés.
 
-1. Conserver les dimensions du raster original et les transformations de prétraitement.
-2. Produire masques et segments en pixels, reconstruire rectangles, axes partagés, relations et ouvertures.
-3. Associer une cote réelle à deux points identifiables dans l’image originale. `known_dimension_m` fournit seulement une longueur. La signature actuelle ne transporte ni les points ni l’identité du segment. Une cote détectée et vérifiée ou une autre référence traçable peut fournir cette association. Si elle manque, conserver un aperçu pixel hors du contrat métrique.
-4. Avec `s = longueur_m / longueur_px`, convertir les coordonnées des bords en `x = u × s` et `y = (H − v) × s`. Appliquer les transformations de recadrage avant la conversion. Renseigner les dimensions du raster, `scale_status="calibrated"`, `meters_per_pixel` et `scale_provenance`.
-5. Retourner le dictionnaire métrique. L’API étiquette la sortie `imported` et valide la calibration, y compris quand la source était omise. Une sortie non calibrée déclenche `502 invalid_module_output`. Une valeur positive de `known_dimension_m` seule ne suffit pas.
-
-Premier jalon après revue : reproduire sur une image synthétique une distance connue du [plan simple](../data/examples/simple_floorplan.json). La 3D peut progresser en parallèle en utilisant [le guide frontend](../docs/threejs.md).
+## Évolution possible
+Segmentation par réseau (CubiCasa5K) pour les plans réels, détection de l'orientation et de la porte d'entrée,
+lecture d'une cote dans l'image pour fixer l'échelle sans saisie. Images d'essai : `data/examples/plan_images/`.
