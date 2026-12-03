@@ -269,7 +269,7 @@ async function loadMetrics() {
 buildManualForm();
 loadStatus();
 
-const references = { simple: "/assets/examples/simple_floorplan.json",
+const references = { v2: "/assets/examples/residential_v2.json", simple: "/assets/examples/simple_floorplan.json",
   residential: "/assets/examples/residential_floorplan.json", historical: "/api/plan/example" };
 let selection = 0;
 async function selectReference(key) {

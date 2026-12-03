@@ -151,7 +151,8 @@ def module_result(fn, source: str, *args):
             return error(502, "invalid_module_output", "Le module doit renvoyer un dictionnaire de plan.")
         if payload.get("source", source) != source:
             return error(502, "invalid_module_output", f"La sortie du module exige source={source}.")
-        plan = Plan.model_validate({**payload, "source": source})
+        document = {key: value for key, value in payload.items() if key != "warnings"}
+        plan = Plan.model_validate({**document, "source": source})
     except ValidationError as exc:
         return error(502, "invalid_module_output", "Le module a renvoyé un plan non conforme.",
                      details=exc.errors(include_input=False, include_context=False))

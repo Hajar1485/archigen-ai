@@ -1,5 +1,7 @@
 import * as THREE from "three";
-import { boxOnWall, solidBands } from "./geometry.js";
+import { solidBands } from "./geometry.js";
+import { palette, boxFactory } from "./materials.js";
+import { buildDetails } from "./details.js";
 import { wallMeshGeometry } from "./wall-mesh.js";
 
 function floorMaterial(room) {
@@ -30,6 +32,7 @@ function floorMaterial(room) {
 export function disposeTree(root) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
   root.traverse(obj => {
+    if (obj.isInstancedMesh) obj.dispose();
     if (obj.geometry) geometries.add(obj.geometry);
     if (obj.material) for (const m of [obj.material].flat()) {
       materials.add(m);
@@ -42,6 +45,7 @@ export function disposeTree(root) {
 
 export function buildModel(plan, cutaway = false) {
   const root = new THREE.Group();
+  const finish = palette(plan.design.materials), box=boxFactory();
   const layers = {};
   for (const key of ["exterior", "interior", "floors"]) {
     layers[key] = new THREE.Group();
@@ -59,43 +63,29 @@ export function buildModel(plan, cutaway = false) {
     return mesh;
   }
   for (const room of plan.floors) {
-    addBox(layers.floors, room, floorMaterial(room), { roomId: room.id, name: room.name, area: room.area });
+    const choice=plan.design.floor_finishes?.[room.id];
+    const meta={roomId:room.id,name:room.name,area:room.area};
+    if(choice) box(layers.floors,room.position,room.size,finish(choice.material,"wood")).userData=meta;
+    else addBox(layers.floors,room,floorMaterial(room),meta);
   }
-  const materials = new Map();
-  function surface(key) {
-    if (!materials.has(key)) {
-      const settings = key === "glass" ? {color: 0x68aaa9, transparent: true, opacity: 0.28, depthWrite: false} :
-        {color: key === "frame" ? 0x627d7c : key === "exterior" ? 0xf3ede1 : 0xe5dbca};
-      materials.set(key, new THREE.MeshStandardMaterial({ ...settings, roughness: 0.78 }));
-    }
-    return materials.get(key);
-  }
+  // Chaque arbre possède exclusivement ses ressources GPU.
   const cap = cutaway ? Math.min(0.85, plan.height) : plan.height;
   for (const wall of plan.walls) {
     const key = wall.exterior ? "exterior" : "interior";
     const group = layers[key];
     const bands = solidBands(wall.start, wall.end, cap, wall.openings);
     if (bands.length) {
-      const mesh = new THREE.Mesh(wallMeshGeometry(bands,wall.thickness),surface(key));
+      const mesh = new THREE.Mesh(wallMeshGeometry(bands,wall.thickness),
+        finish(plan.design.wall_finishes?.[wall.id]?.material,wall.exterior?"plaster":"concrete"));
       mesh.position.set(wall.x1,0,-wall.y1);
       mesh.rotation.y = wall.angle;
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData = { wallId:wall.id, exterior:wall.exterior, adjacent:wall.adjacent_room_ids };
       group.add(mesh);
     }
-    for (const o of wall.openings.filter(o => o.kind === "window" && o.sill < cap)) {
-      const a = o.offset, b = a + o.width, lo = o.sill, head = lo + o.height, hi = Math.min(head, cap);
-      const trim = Math.min(0.035, o.width / 4, o.height / 4);
-      const depth = Math.min(0.04, wall.thickness / 2);
-      const meta = { wallId: wall.id, openingId: o.id };
-      const pane = addBox(group, boxOnWall(wall, a, b, lo, hi, depth / 4), surface("glass"), meta);
-      pane.castShadow = false;
-      // Cadre de présentation dans la baie, sans division ni sens d'ouvrant supposé.
-      for (const [s, t, z, h] of [[a,a+trim,lo,hi], [b-trim,b,lo,hi],
-        [a+trim,b-trim,lo,Math.min(lo+trim,hi)], [a+trim,b-trim,head-trim,hi]]) {
-        if (h > z) addBox(group, boxOnWall(wall,s,t,z,h,depth),surface("frame"),meta);
-      }
-    }
+
   }
-  return {root, layers};
+  const details=buildDetails(plan,cap);
+  root.add(details.root);
+  return {root,layers,details};
 }

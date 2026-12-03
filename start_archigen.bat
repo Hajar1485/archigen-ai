@@ -11,7 +11,7 @@ if errorlevel 1 (
     "%PY%" -m pip install -r requirements.txt
     if errorlevel 1 goto :failed
 )
-for %%F in (three\three.module.js three\three.core.js three\OrbitControls.js examples\simple_floorplan.json examples\residential_floorplan.json) do (
+for %%F in (three\three.module.js three\three.core.js three\OrbitControls.js examples\simple_floorplan.json examples\residential_floorplan.json examples\residential_v2.json) do (
     if not exist "frontend\assets\%%F" goto :assets
 )
 goto :serve

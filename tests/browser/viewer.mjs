@@ -60,6 +60,66 @@ try {
   await page.click('[data-view="iso"]');
   await page.check('[data-layer="cut"]'); await shot("07-residentiel-coupe");
   await page.uncheck('[data-layer="cut"]');
+  // V2. Une pièce sélectionnée garde sa surface lorsque le paysage est affiché.
+  await load("v2",6);
+  const layer = key=>viewer.locator('[data-layer="'+key+'"]');
+  await layer("details").uncheck();
+  await shot("v2-1-structure");
+  await changed(()=>layer("details").check());
+  await shot("v2-2-finitions");
+  await changed(()=>layer("furniture").uncheck());await layer("furniture").check();
+  await layer("grid").uncheck();
+  await changed(()=>layer("environment").check());
+  await page.click('[data-view="parcel"]');
+  await shot("v2-3-parcelle");
+  await changed(()=>layer("roof").check());
+  await shot("v2-4-toiture");
+  await layer("roof").uncheck();
+  await layer("cut").check();
+  await page.click('[data-view="iso"]');
+  await shot("v2-5-coupe");
+  await page.click('[data-view="top"]');
+  const box=await canvas.boundingBox();
+  await page.mouse.click(box.x+box.width*.51,box.y+box.height*.50);
+  assert.match(await viewer.locator("[data-room]").innerText(),/m²/);
+  await layer("cut").uncheck();
+  await viewer.locator("summary").click();
+  await layer("stats").check();
+  await layer("roof").check();
+  await page.click('[data-view="parcel"]');
+  await paint();
+  const stats=viewer.locator("[data-stats]");
+  const fullStats=await stats.innerText();
+  assert.match(fullStats,/\d+ triangles/);
+  console.log("V2 parcel:",fullStats);
+  await changed(()=>layer("wire").check());
+  await changed(()=>layer("axes").check());
+  await shot("v2-6-filaire");
+  await layer("wire").uncheck(); await layer("axes").uncheck();
+  const frameLatency=await page.evaluate(async ()=>{
+    const samples=[];
+    for(const preset of ["iso","parcel","iso","parcel"]){
+      const start=performance.now();
+      document.querySelector('[data-view="'+preset+'"]').click();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      samples.push(Math.round(performance.now()-start));
+    }
+    return samples;
+  });
+  console.log("Camera preset to second animation frame (ms):",frameLatency);
+  const timings=[];
+  let reloadStats;
+  for(let i=0;i<3;i++){
+    const t=Date.now();
+    await load("simple",2);await load("v2",6);await page.click('[data-view="parcel"]');await paint();
+    timings.push(Date.now()-t);
+    const current=await stats.innerText();
+    reloadStats??=current; // Compare identical states after the same layer history.
+    assert.equal(current,reloadStats,"Stable GPU counters after switching plans");
+  }
+  console.log("After each reload:",reloadStats,"Simple/V2 round trips including UI waits (ms):",timings);
+  await layer("roof").uncheck();await layer("environment").uncheck();await layer("stats").uncheck();
+  await viewer.locator("summary").click();await layer("grid").check();
   await load("historical",5);
   await drag("left",38,-28);
   await canvas.hover();
@@ -83,6 +143,9 @@ try {
   await page.fill("#plan-json",JSON.stringify(raw)); await page.click("#btn-validate");
   await page.waitForSelector('#view3d[data-state=ready] [role=status]:not(:empty)');
   assert.match(await viewer.locator("[role=status]").innerText(),/Aucun mur/);
+  await layer("roof").check();
+  assert.match(await viewer.locator("[data-provenance]").innerText(),/contour rectangulaire/);
+  await layer("roof").uncheck();
   await page.evaluate(()=>document.dispatchEvent(new CustomEvent("plan-changed",{detail:{rooms:[]}})));
   assert.equal(await viewer.getAttribute("data-state"),"error");
   assert.equal(await canvas.count(),0);
@@ -113,5 +176,5 @@ try {
   await unavailable.waitForSelector('#view3d[data-state="error"]');
   assert.match(await unavailable.locator("#view3d [role=status]").innerText(),/WebGL/);
   assert.equal(await unavailable.locator("#plan-view rect").count(),2);
-  console.log("Desktop/mobile, 3 references, orbit/pan/zoom, presets, 5 layers, reloads, errors, WebGL fallback, thermal and local assets passed.");
+  console.log("Desktop/mobile, four plans, camera, layers, picking, switching, WebGL fallback, thermal and local assets passed.");
 } finally { await browser.close(); }

@@ -22,6 +22,10 @@
 .viewer-layers label { margin:0; font-weight:500; font-size:13px; display:inline-flex; align-items:center; gap:4px; }
 .viewer-layers input { accent-color:#406858; }
 .viewer-footer { color:#576960; background:#f5f7f4; font-size:12px; padding:6px 18px; }
+.viewer-technical { font-size:13px; color:var(--ink); }
+.viewer-technical summary { cursor:pointer; }
+.viewer-technical .viewer-layers { padding:6px 0; }
+.viewer-note:not(:empty) { display:block; padding:2px 18px 9px; color:#52645a; }
 @media(max-width:700px){
   header, nav { flex-wrap:wrap; }
   header, main, nav { padding-left:12px; padding-right:12px; }
