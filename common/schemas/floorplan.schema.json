@@ -1,5 +1,206 @@
 {
   "$defs": {
+    "Door": {
+      "additionalProperties": false,
+      "properties": {
+        "frame_depth": {
+          "default": 0.07,
+          "exclusiveMinimum": 0,
+          "title": "Frame Depth",
+          "type": "number"
+        },
+        "frame_material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Frame Material"
+        },
+        "frame_width": {
+          "default": 0.045,
+          "exclusiveMinimum": 0,
+          "title": "Frame Width",
+          "type": "number"
+        },
+        "hinge": {
+          "anyOf": [
+            {
+              "enum": [
+                "start",
+                "end"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hinge"
+        },
+        "leaf_material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Leaf Material"
+        },
+        "leaf_thickness": {
+          "default": 0.04,
+          "exclusiveMinimum": 0,
+          "title": "Leaf Thickness",
+          "type": "number"
+        },
+        "operation": {
+          "default": "hinged",
+          "enum": [
+            "hinged",
+            "sliding"
+          ],
+          "title": "Operation",
+          "type": "string"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        }
+      },
+      "title": "Door",
+      "type": "object"
+    },
+    "Finish": {
+      "additionalProperties": false,
+      "properties": {
+        "material": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Material",
+          "type": "string"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        }
+      },
+      "required": [
+        "material"
+      ],
+      "title": "Finish",
+      "type": "object"
+    },
+    "Furniture": {
+      "additionalProperties": false,
+      "properties": {
+        "h": {
+          "exclusiveMinimum": 0,
+          "title": "H",
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "kind": {
+          "enum": [
+            "bed",
+            "table",
+            "sofa"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "room_id": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Room Id",
+          "type": "string"
+        },
+        "w": {
+          "exclusiveMinimum": 0,
+          "title": "W",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h",
+        "room_id",
+        "kind",
+        "height"
+      ],
+      "title": "Furniture",
+      "type": "object"
+    },
     "ImportMetadata": {
       "properties": {
         "extraction_confidence": {
@@ -70,6 +271,86 @@
       "title": "ImportMetadata",
       "type": "object"
     },
+    "Material": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "title": "Color",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "plaster",
+            "concrete",
+            "wood",
+            "tile",
+            "glass",
+            "metal",
+            "asphalt",
+            "grass",
+            "slate"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "repeat_m": {
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "title": "Repeat M",
+          "type": "number"
+        },
+        "roughness": {
+          "default": 0.8,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Roughness",
+          "type": "number"
+        },
+        "texture": {
+          "anyOf": [
+            {
+              "enum": [
+                "plaster",
+                "concrete",
+                "wood",
+                "tile",
+                "glass",
+                "metal",
+                "asphalt",
+                "grass",
+                "slate"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Texture"
+        }
+      },
+      "required": [
+        "kind",
+        "color"
+      ],
+      "title": "Material",
+      "type": "object"
+    },
     "Opening": {
       "properties": {
         "connected_room_ids": {
@@ -133,6 +414,229 @@
         "width"
       ],
       "title": "Opening",
+      "type": "object"
+    },
+    "OutdoorObject": {
+      "additionalProperties": false,
+      "properties": {
+        "h": {
+          "exclusiveMinimum": 0,
+          "title": "H",
+          "type": "number"
+        },
+        "kind": {
+          "const": "bench",
+          "default": "bench",
+          "title": "Kind",
+          "type": "string"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "w": {
+          "exclusiveMinimum": 0,
+          "title": "W",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "title": "OutdoorObject",
+      "type": "object"
+    },
+    "Plant": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "kind": {
+          "enum": [
+            "tree",
+            "shrub",
+            "conifer"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "radius": {
+          "exclusiveMinimum": 0,
+          "title": "Radius",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "kind",
+        "radius",
+        "height"
+      ],
+      "title": "Plant",
+      "type": "object"
+    },
+    "Rect": {
+      "additionalProperties": false,
+      "properties": {
+        "h": {
+          "exclusiveMinimum": 0,
+          "title": "H",
+          "type": "number"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "w": {
+          "exclusiveMinimum": 0,
+          "title": "W",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "title": "Rect",
+      "type": "object"
+    },
+    "Roof": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "flat",
+            "shed",
+            "gable"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
+        },
+        "overhang": {
+          "default": 0.3,
+          "maximum": 2,
+          "minimum": 0,
+          "title": "Overhang",
+          "type": "number"
+        },
+        "pitch_deg": {
+          "default": 25,
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "title": "Pitch Deg",
+          "type": "number"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "ridge_axis": {
+          "default": "x",
+          "enum": [
+            "x",
+            "y"
+          ],
+          "title": "Ridge Axis",
+          "type": "string"
+        },
+        "thickness": {
+          "default": 0.14,
+          "exclusiveMinimum": 0,
+          "title": "Thickness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Roof",
       "type": "object"
     },
     "Room": {
@@ -202,6 +706,162 @@
         "depth"
       ],
       "title": "Site",
+      "type": "object"
+    },
+    "SiteDesign": {
+      "additionalProperties": false,
+      "properties": {
+        "access_edge": {
+          "anyOf": [
+            {
+              "enum": [
+                "west",
+                "east",
+                "south",
+                "north"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Access Edge"
+        },
+        "access_kind": {
+          "default": "footpath",
+          "enum": [
+            "footpath",
+            "driveway"
+          ],
+          "title": "Access Kind",
+          "type": "string"
+        },
+        "boundary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "elevation": {
+          "default": -0.08,
+          "maximum": -0.02,
+          "minimum": -0.15,
+          "title": "Elevation",
+          "type": "number"
+        },
+        "gardens": {
+          "items": {
+            "$ref": "#/$defs/Rect"
+          },
+          "maxItems": 32,
+          "title": "Gardens",
+          "type": "array"
+        },
+        "objects": {
+          "items": {
+            "$ref": "#/$defs/OutdoorObject"
+          },
+          "maxItems": 32,
+          "title": "Objects",
+          "type": "array"
+        },
+        "path_width": {
+          "default": 1.2,
+          "exclusiveMinimum": 0,
+          "title": "Path Width",
+          "type": "number"
+        },
+        "paving_material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paving Material"
+        },
+        "plants": {
+          "items": {
+            "$ref": "#/$defs/Plant"
+          },
+          "maxItems": 96,
+          "title": "Plants",
+          "type": "array"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "seed": {
+          "default": 73,
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "sidewalk_width": {
+          "default": 1.4,
+          "exclusiveMinimum": 0,
+          "title": "Sidewalk Width",
+          "type": "number"
+        },
+        "street_material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Street Material"
+        },
+        "street_width": {
+          "default": 5.5,
+          "exclusiveMinimum": 0,
+          "title": "Street Width",
+          "type": "number"
+        },
+        "terrain_material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Terrain Material"
+        }
+      },
+      "title": "SiteDesign",
       "type": "object"
     },
     "ThermalData": {
@@ -315,6 +975,116 @@
       "title": "ThermalProperty",
       "type": "object"
     },
+    "Visualization": {
+      "additionalProperties": false,
+      "properties": {
+        "doors": {
+          "patternProperties": {
+            "\\S": {
+              "$ref": "#/$defs/Door"
+            }
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Doors",
+          "type": "object"
+        },
+        "floor_finishes": {
+          "patternProperties": {
+            "\\S": {
+              "$ref": "#/$defs/Finish"
+            }
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Floor Finishes",
+          "type": "object"
+        },
+        "furniture": {
+          "items": {
+            "$ref": "#/$defs/Furniture"
+          },
+          "maxItems": 128,
+          "title": "Furniture",
+          "type": "array"
+        },
+        "materials": {
+          "patternProperties": {
+            "\\S": {
+              "$ref": "#/$defs/Material"
+            }
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Materials",
+          "type": "object"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "roof": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Roof"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "site": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SiteDesign"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "wall_finishes": {
+          "patternProperties": {
+            "\\S": {
+              "$ref": "#/$defs/Finish"
+            }
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Wall Finishes",
+          "type": "object"
+        },
+        "windows": {
+          "patternProperties": {
+            "\\S": {
+              "$ref": "#/$defs/Window"
+            }
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Windows",
+          "type": "object"
+        }
+      },
+      "title": "Visualization",
+      "type": "object"
+    },
     "Wall": {
       "properties": {
         "adjacent_room_ids": {
@@ -369,9 +1139,107 @@
       ],
       "title": "Wall",
       "type": "object"
+    },
+    "Window": {
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "default": 1,
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Columns",
+          "type": "integer"
+        },
+        "frame_depth": {
+          "default": 0.07,
+          "exclusiveMinimum": 0,
+          "title": "Frame Depth",
+          "type": "number"
+        },
+        "frame_material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Frame Material"
+        },
+        "frame_width": {
+          "default": 0.045,
+          "exclusiveMinimum": 0,
+          "title": "Frame Width",
+          "type": "number"
+        },
+        "glazing_material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Glazing Material"
+        },
+        "provenance": {
+          "default": "assumed",
+          "enum": [
+            "measured",
+            "extracted",
+            "manual",
+            "inferred",
+            "assumed",
+            "illustrative"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "rows": {
+          "default": 1,
+          "maximum": 8,
+          "minimum": 1,
+          "title": "Rows",
+          "type": "integer"
+        }
+      },
+      "title": "Window",
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "visualization": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "visualization"
+        ]
+      },
+      "then": {
+        "properties": {
+          "schema_version": {
+            "const": "1.1.0"
+          }
+        },
+        "required": [
+          "schema_version"
+        ]
+      }
+    }
+  ],
   "properties": {
     "created_at": {
       "anyOf": [
@@ -441,8 +1309,11 @@
       "type": "array"
     },
     "schema_version": {
-      "const": "1.0.0",
       "default": "1.0.0",
+      "enum": [
+        "1.0.0",
+        "1.1.0"
+      ],
       "title": "Schema Version",
       "type": "string"
     },
@@ -483,6 +1354,17 @@
       "default": "m",
       "title": "Unit",
       "type": "string"
+    },
+    "visualization": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Visualization"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "wall_height": {
       "default": 2.7,

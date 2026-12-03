@@ -8,8 +8,27 @@ export function connectViewer(root) {
   const controls = root.querySelector("fieldset");
   const signal = new AbortController();
   let scene, latest, revision = 0;
-  const state = { exterior: true, interior: true, floors: true, grid: true, cut: false };
+  const stats=root.querySelector("[data-stats]");
+  const note=root.querySelector("[data-provenance]");
+  const state = { exterior:true, interior:true, floors:true, grid:true, cut:false,
+    environment:false, roof:false, details:true, furniture:true, wire:false, axes:false, stats:false };
+  function updateNotes() {
+    const notes=[];
+    if(state.environment) notes.push("Paysage illustratif · implantation selon le terrain fourni ou estimé.");
+    if(state.details) notes.push("Menuiseries et finitions du plan ou de présentation.");
+    if(state.roof && !scene.roof.warning) {
+      const source=scene.plan.design.roof?.provenance??"assumed";
+      const origins={measured:"mesurée",extracted:"extraite",manual:"spécifiée",inferred:"inférée",
+        assumed:"supposée",illustrative:"illustrative"};
+      notes.push("Toiture "+origins[source]+".");
+    }
+    if(state.environment && !scene.environment.layout.streetClear) notes.push("Voirie omise · dégagement insuffisant.");
+    if(state.roof && scene.roof.warning) notes.push(scene.roof.warning);
+    note.textContent=notes.join(" ");
+    stats.hidden=!state.stats;
+  }
   function fail(text) {
+    note.textContent=""; stats.hidden=true;
     scene?.dispose();
     scene = null;
     root.dataset.state = "error";
@@ -32,7 +51,12 @@ export function connectViewer(root) {
       scene ??= new PlanScene(host, room => {
         roomInfo.textContent = room ? room.name + " · " + room.area.toLocaleString("fr-FR",{maximumFractionDigits:2}) + " m²" : "";
       }, () => fail("Le contexte graphique a été interrompu. Vous pouvez relancer la vue 3D."));
+      scene.onStats=metrics=>{
+        stats.textContent=metrics.vertices+" sommets · "+metrics.triangles+" triangles · "+metrics.calls+
+          " appels de dessin · "+metrics.geometries+" géométries GPU · "+metrics.textures+" textures";
+      };
       scene.load(geometry,state);
+      updateNotes();
       root.dataset.state = "ready";
       message.textContent = geometry.walls.length ? "" : "Ce plan décrit uniquement les sols. Aucun mur fourni.";
       controls.disabled = false;
@@ -47,7 +71,15 @@ export function connectViewer(root) {
   root.addEventListener("click",e => {
     if (e.target.closest("[data-retry]")) load(latest);
     const preset = e.target.closest("[data-view]")?.dataset.view;
-    if (scene && preset) scene.view(preset === "reset" ? "iso" : preset);
+    if (scene && preset) {
+      if(preset==="parcel" && !state.environment) {
+        root.querySelector('[data-layer="environment"]').checked=true;
+        state.environment=true;
+        scene.display(state);
+        updateNotes();
+      }
+      scene.view(preset === "reset" ? "iso" : preset);
+    }
   },{signal:signal.signal});
   root.addEventListener("change", e => {
     const key = e.target.dataset.layer;
@@ -55,6 +87,7 @@ export function connectViewer(root) {
     state[key] = e.target.checked;
     roomInfo.textContent = "";
     scene?.display(state);
+    if(scene) updateNotes();
   },{signal:signal.signal});
   return () => { revision++; signal.abort(); scene?.dispose(); };
 }

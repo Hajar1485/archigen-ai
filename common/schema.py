@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, ValidationInfo, field_validator, model_validator
+from .visualization import Visualization
 
 
 class ContractModel(BaseModel):
@@ -93,8 +94,22 @@ class ThermalData(ContractModel):
     predictions: list[ThermalPrediction] = Field(default_factory=list)
 
 
+# Le profil 1.1 refuse aussi les extensions mal placées dans les entités V1.
+# Les instances validées sont réutilisées par Plan. Requirements reste indépendant.
+_PLAN_PARTS = {
+    "site": TypeAdapter(Site), "rooms": TypeAdapter(list[Room]),
+    "walls": TypeAdapter(list[Wall]), "openings": TypeAdapter(list[Opening]),
+    "import_metadata": TypeAdapter(ImportMetadata), "thermal": TypeAdapter(ThermalData),
+}
+
+
 class Plan(ContractModel):
-    schema_version: Version = "1.0.0"
+    model_config = ConfigDict(json_schema_extra={"allOf": [{
+        "if": {"required": ["visualization"], "properties": {"visualization": {"type": "object"}}},
+        "then": {"required": ["schema_version"], "properties": {"schema_version": {"const": "1.1.0"}}},
+    }]})
+    schema_version: Literal["1.0.0", "1.1.0"] = "1.0.0"
+    visualization: Visualization | None = None
     plan_id: Identifier | None = None
     source: Literal["generated", "imported", "manual"] = "manual"
     created_at: AwareDatetime | None = None
@@ -109,12 +124,32 @@ class Plan(ContractModel):
     import_metadata: ImportMetadata | None = None
     thermal: ThermalData | None = None
 
+    @field_validator(*_PLAN_PARTS, mode="before")
+    @classmethod
+    def _read_plan_part(cls, value, info: ValidationInfo):
+        if value is not None and info.data.get("schema_version") == "1.1.0":
+            return _PLAN_PARTS[info.field_name].validate_python(value, extra="forbid")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _check_enriched_keys(cls, data):
+        if isinstance(data, dict) and data.get("schema_version") == "1.1.0":
+            unknown = data.keys() - cls.model_fields.keys()
+            if unknown:
+                raise ValueError(f"Champs de Plan 1.1 inconnus : {sorted(unknown)}")
+        return data
+
     @model_validator(mode="after")
     def _check_refs(self):
         ids = {w.id for w in self.walls}
         bad = [o.id for o in self.openings if o.wall_id not in ids]
         if bad:
             raise ValueError(f"Ouvertures référençant un mur inconnu : {bad}")
+        if self.visualization is not None:
+            if self.schema_version != "1.1.0":
+                raise ValueError("La visualisation enrichie exige schema_version=1.1.0")
+            self.visualization.check_plan(self)
         if self.source == "imported":
             if self.import_metadata is None or self.import_metadata.scale_status != "calibrated":
                 raise ValueError("Un Plan importé exige une échelle calibrée avant la conversion en mètres")

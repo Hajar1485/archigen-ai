@@ -96,6 +96,61 @@ print(plan.model_dump_json(indent=2))
 
 Le JSON Schema valide la structure des documents présents sur le réseau. Les contrôles Python multi-champs, les références, les calculs géométriques et les défauts dépendant du type de baie exigent une étape applicative. Pour le frontend, préférer le JSON normalisé renvoyé par `plan.model_dump(mode="json")`. Les exemples statiques explicitent les dimensions des baies.
 
+## Visualisation facultative du Plan 1.1.0
+
+Un producteur V1 peut continuer à émettre `1.0.0` ou omettre la version.
+Pour enrichir un plan, déclarer `schema_version="1.1.0"` et ajouter
+`visualization`. Cette section possède des modèles typés dans
+`common/visualization.py`. Les lecteurs V1 à version littérale rejettent
+explicitement 1.1. Déployer le lecteur enrichi avant le producteur. Le
+programme `Requirements` garde sa version 1.0.0. La normalisation conserve
+les extensions déclarées et rejette les clés inconnues des enregistrements
+visuels ainsi que les clés inconnues à la racine et dans les entités en 1.1. Les avertissements de
+génération restent dans l'enveloppe de réponse de l'API.
+
+| Champ dans `visualization` | Contenu et convention |
+| --- | --- |
+| `materials` | Dictionnaire par identifiant. `kind`, couleur hexadécimale `color`, `roughness` entre 0 et 1, motif local `texture` et période `repeat_m` en mètres. Les motifs disponibles figurent dans `Texture`. |
+| `wall_finishes`, `floor_finishes` | Par ID de mur ou pièce, référence `material`. Un mur a une finition graphique sur les deux faces. Façades et cloisons peuvent recevoir des matériaux différents. |
+| `doors`, `windows` | Par ID de baie du type correspondant. `frame_material`, `frame_depth`, `frame_width`. Une porte peut préciser `leaf_material`, `leaf_thickness`, `operation` et `hinge` (vers le début ou la fin de l'axe orienté). Une fenêtre peut préciser `glazing_material`, `rows` et `columns`. La pose illustrée est fermée. |
+| `roof` | `kind` parmi `flat`, `shed`, `gable`. `ridge_axis` désigne l'axe horizontal parallèle au faîtage ou aux rives de niveau. `pitch_deg`, `overhang`, `thickness`, `material`. La pente est ignorée sur le toit plat. |
+| `furniture` | Liste de lits, tables ou canapés avec `room_id`, rectangle `x,y,w,h`, hauteur `height` et matériau facultatif. |
+| `site` | Option de présentation de la parcelle commune. `boundary` décrit un rectangle local `x,y,w,h`. `terrain_material` et `elevation` règlent le sol horizontal par rapport au sol fini (−0,15 à −0,02 m). |
+| Voirie de `site` | `access_edge` est un bord dans le repère du dessin. `street_width`, `sidewalk_width`, `path_width`, `street_material` et `paving_material` précisent le profil. `access_kind` accepte `footpath` ou `driveway` avec interruption de bordure. La chaussée et le trottoir sont à l'extérieur de la parcelle. |
+| Paysage de `site` | `gardens` contient les rectangles de plantation. `plants` décrit position, type, rayon et hauteur. `objects` accepte des bancs rectangulaires. `seed` détermine le complément illustratif. |
+
+Chaque enregistrement visuel porte `provenance`. Les valeurs sont `measured`
+(cote relevée), `extracted` (élément détecté), `manual` (saisie),
+`inferred` (déduction), `assumed` (hypothèse par défaut) et `illustrative`
+(décor). Cette indication porte sur l'enregistrement. Omettre une caractéristique
+inconnue. Un réglage appliqué pour afficher un objet reste un choix de rendu.
+La scène ne réécrit jamais ses choix dans le plan.
+
+Extrait du [plan complet](../data/examples/residential_v2.json) pour une toiture.
+
+```json
+{
+  "kind": "gable",
+  "ridge_axis": "x",
+  "pitch_deg": 23,
+  "overhang": 0.35,
+  "material": "clay",
+  "provenance": "inferred"
+}
+```
+
+La future chaîne CubiCasa5K pourra observer des contours et certains symboles
+dans l'image. Après correction du repère et calibration, elle pourra dériver
+des axes métriques, dimensions, décalages et relations entre pièces. Un mur
+oblique ou une pièce irrégulière doit garder sa géométrie source dans
+l'intermédiaire de vision si la réduction au profil V1 perd trop d'information.
+Altitudes, matériaux, constitution des vitrages, propriétés thermiques et
+niveau du terrain exigent des cotes, des documents ou une saisie. Voirie,
+plantations et mobilier proposé restent illustratifs sauf preuve distincte.
+Les propriétés visuelles n'ajoutent aucune grandeur physique au calcul
+thermique. À géométrie et orientation identiques, les huit entrées restent
+identiques avec ou sans visualisation.
+
 ## Rendu et version
 
 Pour Three.js, le point architectural `(x, y, hauteur)` devient `(x, hauteur, −y)`. Le mètre est l’unité de scène. L’orientation géographique est une métadonnée indépendante du retournement de Y. [Guide du visualiseur](threejs.md)

@@ -37,6 +37,7 @@
             <option value="">Choisir un exemple…</option>
             <option value="simple">Maison à deux pièces</option>
             <option value="residential">Maison résidentielle</option>
+            <option value="v2">Maison résidentielle V2 · jardin</option>
             <option value="historical">Maison de référence thermique</option>
           </select>
         </label>
@@ -50,7 +51,8 @@
       </div>
       <fieldset class="viewer-controls" disabled><legend>Affichage de la maquette</legend>
         <div class="viewer-buttons">
-          <button type="button" data-view="iso">Vue oblique</button>
+          <button type="button" data-view="iso">Vue maison</button>
+          <button type="button" data-view="parcel">Vue parcelle</button>
           <button type="button" data-view="top">Vue de dessus</button>
           <button type="button" data-view="reset">Recentrer</button>
         </div>
@@ -58,10 +60,23 @@
           <label><input type="checkbox" data-layer="exterior" checked> Façades</label>
           <label><input type="checkbox" data-layer="interior" checked> Cloisons</label>
           <label><input type="checkbox" data-layer="floors" checked> Sols</label>
+          <label><input type="checkbox" data-layer="details" checked> Détails architecturaux</label>
+          <label><input type="checkbox" data-layer="furniture" checked> Mobilier</label>
+          <label><input type="checkbox" data-layer="roof"> Toiture</label>
+          <label><input type="checkbox" data-layer="environment"> Environnement</label>
           <label><input type="checkbox" data-layer="grid" checked> Grille</label>
           <label><input type="checkbox" data-layer="cut"> Vue en coupe</label>
         </div>
+        <details class="viewer-technical"><summary>Inspection technique</summary>
+          <div class="viewer-layers">
+            <label><input type="checkbox" data-layer="wire"> Mode filaire</label>
+            <label><input type="checkbox" data-layer="axes"> Axes XYZ</label>
+            <label><input type="checkbox" data-layer="stats"> Statistiques</label>
+          </div>
+          <output data-stats hidden></output>
+        </details>
       </fieldset>
+      <small class="viewer-note" data-provenance></small>
       <div class="viewer-footer">Glisser pour tourner · Clic droit pour déplacer · Molette pour zoomer · Cliquer sur un sol pour lire sa surface</div>
     </section>
     <div class="cols">

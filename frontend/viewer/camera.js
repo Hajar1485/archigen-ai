@@ -1,9 +1,9 @@
 import { Vector3, MathUtils } from "three";
 
-export function frameBounds(box, aspect, fov, top = false) {
+export function frameBounds(box, aspect, fov, top = false, direction = [0.66, 0.94, 1]) {
   const center = box.getCenter(new Vector3());
   // Infime décalage au zénith pour conserver le nord local en haut et l'orbite Y.
-  const eye = top ? new Vector3(0, 1, 0.00001) : new Vector3(0.66, 0.94, 1);
+  const eye = top ? new Vector3(0, 1, 0.00001) : new Vector3(...direction);
   eye.normalize();
   const right = new Vector3().crossVectors(new Vector3(0, 1, 0), eye).normalize();
   const up = new Vector3().crossVectors(eye, right);

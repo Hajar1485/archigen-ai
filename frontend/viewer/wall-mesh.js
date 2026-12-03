@@ -11,7 +11,15 @@ export function wallMeshGeometry(bands, thickness) {
       map.get(key).push(band);
     }
   }
-  function quad(a,b,c,e) { positions.push(...a,...b,...c, ...a,...c,...e); }
+  const uv = [];
+  function quad(a,b,c,e) {
+    for (const p of [a,b,c,a,c,e]) {
+      positions.push(...p);
+      if (a[2] === b[2] && b[2] === c[2]) uv.push(p[0], p[1]);
+      else if (a[1] === b[1] && b[1] === c[1]) uv.push(p[0], p[2]);
+      else uv.push(p[2], p[1]);
+    }
+  }
   function jamb(x, bottom, top, neighbors, end) {
     function face(lo, hi) {
       if (hi <= lo) return;
@@ -36,6 +44,7 @@ export function wallMeshGeometry(bands, thickness) {
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute("position",new Float32BufferAttribute(positions,3));
+  geometry.setAttribute("uv",new Float32BufferAttribute(uv,2));
   geometry.computeVertexNormals();
   return geometry;
 }
