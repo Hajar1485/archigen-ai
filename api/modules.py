@@ -17,6 +17,10 @@ class ModuleUnavailable(RuntimeError):
     pass
 
 
+class PlanImportError(ValueError):
+    """Image inexploitable ou paramètre d'échelle manquant : erreur de l'utilisateur (422), pas du serveur."""
+
+
 _SPECS = {
     "planner": (os.getenv("ARCHIGEN_MODULE_PLANNER", "planner"), "generate_plan"),
     "plan_import": (os.getenv("ARCHIGEN_MODULE_IMPORT", "plan_import"), "import_plan"),

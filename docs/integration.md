@@ -27,6 +27,17 @@ Les longueurs de façade orientées déterminent l’orientation UCI. Chaque fen
 
 Le plan historique garde ses cinq rectangles contigus, ses quatre façades et ses six ouvertures. Ses huit variables sont `(0.8268, 282.6, 102.6, 90, 2.7, 2, 0.081, 1)` dans l’ordre de `thermal.data.FEATURES`. Les modèles versionnés indiquent 19,75 et 24,83 avec quatre avertissements de domaine. La référence UCI des tests donne 15,57 et 22,48 sans avertissement. Le modèle enregistré utilise scikit-learn 1.9.1. Les données simulées et les extrapolations RDC permettent une estimation académique indicative.
 
+## Import d'un plan
+
+- **Fichier JSON** : l'onglet 1 charge un fichier plan (champ « charger un fichier plan JSON »), le valide avec `POST /api/plan/validate?normalized=true` puis l'affiche en 2D et en 3D.
+- **Image** : `POST /api/plan/import` (`image` PNG/JPEG, `known_dimension_m` obligatoire = largeur extérieure du bâtiment) appelle `plan_import.import_plan`. Une image illisible, un plan sans mur ou sans pièce fermée, ou une échelle absente donnent `422 invalid_image` (`api.modules.PlanImportError`). Les limites de l'extraction (pièces non rectangulaires, façades prises pour des fenêtres, nord supposé en haut) reviennent dans `warnings`. Détails et images d'essai : `plan_import/README.md`, `data/examples/plan_images/`.
+
+## Modèle thermique : sources `uci` et `synthetic`
+
+Les routes `/api/thermal/predict`, `/predict-plan`, `/metrics` et `/domain` acceptent `?source=uci|synthetic` (défaut : `uci`, comportement inchangé). La source `synthetic` utilise des modèles entraînés sur des maisons de plain-pied générées par le solveur (`thermal/synthetic.py`) dont les charges viennent d’un bilan thermique mensuel simplifié (ISO 13790, climat de type Kénitra, construction non isolée supposée). Ce sont des étiquettes calculées, pas des mesures : un R² élevé signifie que le modèle reproduit ce calcul. La réponse ajoute `source` et `source_label`. L’interface propose le choix dans les onglets Thermique, Saisie et Qualité (défaut : maisons synthétiques).
+
+Régénérer : `python -m scripts.make_synthetic_dataset --n 400` (environ 17 min), puis `python -m thermal.train_synthetic` (écrit `models/thermal_synthetic.joblib` et `models/metrics_synthetic.json`). `GET /api/health` expose `thermal_synthetic_model_trained`. Comparaison avec UCI : `python -m scripts.thermal_synthetic_experiment`.
+
 ## Jalons et revue à trois
 
 1. Approuver les conventions de surface et les profils courant/terminé. Décider de la preuve d’échelle attendue et de la future saisie des deux points de calibration.

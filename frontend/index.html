@@ -87,12 +87,14 @@
         <button id="btn-generate">Générer le plan</button>
         <p id="gen-status" class="muted" role="status" hidden>Génération en cours… <span id="gen-timer" aria-hidden="true"></span></p>
 
-        <label>Ou importer une image de plan <small>(module Personne 2)</small></label>
+        <label>Ou importer une image de plan <small>(traits sombres sur fond clair, pièces rectangulaires)</small></label>
         <input type="file" id="img-file" accept="image/png,image/jpeg">
-        <input type="number" id="img-dim" step="0.01" min="0" placeholder="Une dimension connue (m) pour l'échelle">
+        <input type="number" id="img-dim" step="0.01" min="0" placeholder="Largeur extérieure du bâtiment (m), obligatoire">
         <button id="btn-import">Importer l'image</button>
 
-        <label>Ou coller / charger un plan JSON commun</label>
+        <label>Ou charger un fichier plan JSON</label>
+        <input type="file" id="plan-file" accept="application/json,.json">
+        <label>Ou coller un plan JSON commun</label>
         <textarea id="plan-json" rows="8" spellcheck="false"></textarea>
         <div class="row">
           <button id="btn-example" class="secondary">Charger l'exemple</button>
@@ -112,6 +114,12 @@
     <div class="panel">
       <h2>Estimation thermique du plan courant</h2>
       <p class="muted">Les 8 variables UCI sont calculées depuis le plan. Estimation indicative (données simulées).</p>
+      <label class="source-choice">Modèle thermique
+        <select class="thermal-source">
+          <option value="synthetic">Maisons de plain-pied synthétiques (recommandé)</option>
+          <option value="uci">Données UCI (12 formes)</option>
+        </select>
+      </label>
       <button id="btn-thermal-plan">Estimer chauffage et refroidissement</button>
       <div id="thermal-result"></div>
     </div>
@@ -120,6 +128,12 @@
   <section id="tab-manual" class="tab" hidden>
     <div class="panel">
       <h2>Saisie des 8 variables UCI</h2>
+      <label class="source-choice">Modèle thermique
+        <select class="thermal-source">
+          <option value="synthetic">Maisons de plain-pied synthétiques (recommandé)</option>
+          <option value="uci">Données UCI (12 formes)</option>
+        </select>
+      </label>
       <form id="manual-form" class="grid"></form>
       <button id="btn-manual">Prédire</button>
       <div id="manual-result"></div>
@@ -130,6 +144,12 @@
     <div class="panel">
       <h2>Performances du modèle thermique</h2>
       <p class="muted">Erreurs mesurées séparément pour le chauffage et le refroidissement.</p>
+      <label class="source-choice">Modèle thermique
+        <select class="thermal-source">
+          <option value="synthetic">Maisons de plain-pied synthétiques (recommandé)</option>
+          <option value="uci">Données UCI (12 formes)</option>
+        </select>
+      </label>
       <div id="metrics"></div>
     </div>
   </section>
