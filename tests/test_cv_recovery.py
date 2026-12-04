@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from plan_import.analysis import Detection, Junction, RasterTransform
 from plan_import import inference
@@ -91,6 +92,7 @@ def test_outdoor_wall_requires_positive_evidence_and_cannot_claim_an_indoor_open
 
 
 def test_decoder_collapses_exact_aperture_duplicates_only(monkeypatch):
+    pytest.importorskip("skimage.draw")
     transform = RasterTransform(width=60, height=60, resized_width=60, resized_height=60,
                                 pad_left=0, pad_top=0, input_width=60, input_height=60)
     original = np.array([(10, 20), (24, 20), (24, 24), (10, 24)])
