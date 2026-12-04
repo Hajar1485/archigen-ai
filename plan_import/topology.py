@@ -130,18 +130,22 @@ def join_axes(axes):
             wall.lo, wall.hi = lo, hi
 
 
-def room_fit(shape, label, score, index, axes, shell=None):
+def room_fit(shape, label, score, index, axes, shell=None, occupied=(), solid=None, apertures=()):
     x0, y0, x1, y1 = shape.bounds
     bounds = [x0, y0, x1, y1]
-    choices = []
+    choices, observed = [], []
+    fill = shape.area / shape.envelope.area
     for side, (horizontal, near) in enumerate(((False, True), (True, True), (False, False), (True, False))):
         lo, hi = (y0, y1) if not horizontal else (x0, x1)
         faces = {}
+        structural_edges = []
         for wall in axes:
             a, b = max(lo, wall.lo), min(hi, wall.hi)
             if wall.horizontal != horizontal or b <= a:
                 continue
             face = wall.line + wall.thickness * (.5 if near else -.5)
+            if b-a >= .30*(hi-lo):
+                structural_edges.append(face)
             if abs(face - bounds[side]) <= max(2.5, 1.55 * wall.thickness):
                 faces.setdefault(face, []).append((a, b))
         candidates = []
@@ -153,38 +157,173 @@ def room_fit(shape, label, score, index, axes, shell=None):
             if covered >= .40 * (hi - lo):
                 candidates.append((abs(face - bounds[side]), -covered, face))
         choices.append([face for _, _, face in sorted(candidates)[:3]])
+        # Open transitions and shallow alcoves can lie along a real contour
+        # edge inside the bounding box, e.g. where a hall meets a living area.
+        edges = {}
+        if score >= .50 and fill >= .80:
+            ring = list(shape.exterior.coords)
+            for a, b in zip(ring, ring[1:]):
+                along = 0 if horizontal else 1
+                across = 1 - along
+                if abs(a[across]-b[across]) <= 1e-5:
+                    edges[a[across]] = edges.get(a[across], 0.) + abs(a[along]-b[along])
+        observed.append([edge for edge, length in sorted(edges.items(), key=lambda e: -e[1])
+                         if (fill >= .86 and length >= .38*(hi-lo))
+                         or (length >= .30*(hi-lo)
+                             and any(abs(edge-face) < 1e-5 for face in structural_edges))][:3])
     # An open-plan zone can have a segmentation boundary without a wall.
     # Retain that observed edge only with corroboration in both orientations.
     soft_edges = [i for i, candidates in enumerate(choices) if not candidates]
-    if soft_edges:
-        anchored_x = bool(choices[0] or choices[2])
-        anchored_y = bool(choices[1] or choices[3])
-        if not (anchored_x and anchored_y and score >= .50 and shape.area >= .86*shape.envelope.area):
-            return None
-        for side in soft_edges:
-            choices[side] = [bounds[side]]
-    best = None
-    for candidate in product(*choices):
-        left, top, right, bottom = candidate
-        if left >= right or top >= bottom:
-            continue
-        rectangle = box(*candidate)
-        if shell is not None and not shell.covers(rectangle):
-            continue
-        # A segmentation-only edge must not enclose a wall that splits the zone.
-        if soft_edges and any(
-            (top+w.thickness/2 < w.line < bottom-w.thickness/2 and
-             min(right, w.hi)-max(left, w.lo) > .60*(right-left)) if w.horizontal
-            else (left+w.thickness/2 < w.line < right-w.thickness/2 and
-                  min(bottom, w.hi)-max(top, w.lo) > .60*(bottom-top)) for w in axes
-        ):
-            continue
-        overlap = rectangle.intersection(shape).area
-        iou = overlap / (rectangle.area + shape.area - overlap)
-        if best is None or iou > best.iou:
-            best = RoomFit(f"room-{index}", label if score >= .40 else "other", candidate, iou,
-                           (shape.area-overlap)/shape.area, (rectangle.area-overlap)/rectangle.area)
+    can_use_observed = bool(choices[0] or choices[2]) and bool(choices[1] or choices[3]) and any(observed)
+    if soft_edges and not can_use_observed:
+        return None
+    evidence = shape if solid is None else shape.difference(solid)
+    if evidence.is_empty:
+        return None
+    supported = []
+    for wall, lo, hi in apertures:
+        for side in (-1, 1):
+            # Sample just inside the wall face on both sides of the observed
+            # aperture. A room across the corridor cannot claim the opening.
+            near = wall.line + side * .55 * wall.thickness
+            far = wall.line + side * 1.30 * wall.thickness
+            probe = box(lo, min(near, far), hi, max(near, far)) if wall.horizontal else box(
+                min(near, far), lo, max(near, far), hi)
+            if shape.intersection(probe).area >= .64 * probe.area:
+                supported.append((wall, lo, hi))
+                break
+
+    def fit(options):
+        best = None
+        best_value = 0.
+        best_contacts = 0
+        for candidate in product(*options):
+            left, top, right, bottom = candidate
+            if left >= right or top >= bottom:
+                continue
+            rectangle = box(*candidate)
+            if shell is not None and not shell.covers(rectangle):
+                continue
+            if any(occupied_room.intersection(rectangle).area > 1e-5 for occupied_room in occupied):
+                continue
+            if any(
+                (top+w.thickness/2 < w.line < bottom-w.thickness/2 and
+                 min(right, w.hi)-max(left, w.lo) > .60*(right-left)) if w.horizontal
+                else (left+w.thickness/2 < w.line < right-w.thickness/2 and
+                      min(bottom, w.hi)-max(top, w.lo) > .60*(bottom-top)) for w in axes
+            ):
+                continue
+            overlap = rectangle.intersection(evidence).area
+            iou = overlap / (rectangle.area + evidence.area - overlap)
+            lost = (evidence.area-overlap)/evidence.area
+            added = (rectangle.area-overlap)/rectangle.area
+            if iou >= .72 and max(lost, added) <= .22:
+                room = RoomFit(f"room-{index}", label if score >= .40 else "other", candidate, iou, lost, added)
+                contacts = 0
+                for wall, lo, hi in supported:
+                    span = contact_axes(wall, room)
+                    if span is not None and min(hi, span[1]) - max(lo, span[0]) >= .9 * (hi - lo):
+                        contacts += 1
+                value = iou + .13 * contacts / max(1, len(supported))
+                if value > best_value:
+                    best, best_value, best_contacts = room, value, contacts
+        return best, best_value, best_contacts
+
+    best, value, contacts = fit([faces or [bounds[i]] for i, faces in enumerate(choices)])
+    if (best is not None and not supported) or not can_use_observed:
+        return best
+    for side, faces in enumerate(choices):
+        choices[side] = list(dict.fromkeys([*faces, *observed[side]]))
+    alternate, alternate_value, alternate_contacts = fit(choices)
+    if best is None or (alternate_contacts > contacts and alternate_value > value):
+        return alternate
     return best
+
+
+def clear_cells(cells, axes):
+    strips = []
+    for w in axes:
+        line = LineString([w.point(w.lo), w.point(w.hi)])
+        # Square ends represent the bounded join of two observed wall bands.
+        strips.append(line.buffer(w.thickness / 2, cap_style=3))
+    solid = unary_union(strips)
+    free = []
+    for cell in cells:
+        region = cell.difference(solid)
+        if region.geom_type == "MultiPolygon":
+            free.extend(region.geoms)
+        elif region.geom_type == "Polygon" and not region.is_empty:
+            free.append(region)
+    return free, solid
+
+
+def separate_rooms(detections, cells, solid):
+    overlaps = [[cell.intersection(shape).area for cell in cells] for _, shape in detections]
+    claims = [sum(row[i] >= .65 * cell.area for row in overlaps) for i, cell in enumerate(cells)]
+    for (item, shape), area_by_cell in zip(detections, overlaps, strict=True):
+        free = shape.difference(solid)
+        if free.is_empty:
+            yield item, shape
+            continue
+        pieces = []
+        for cell, overlap, claimants in zip(cells, area_by_cell, claims, strict=True):
+            if overlap < .76 * cell.area or overlap < .08 * free.area:
+                continue
+            if claimants > 1:
+                continue
+            pieces.append((cell, overlap))
+        if len(pieces) > 1 and sum(overlap for _, overlap in pieces) >= .87 * free.area:
+            clipped = [cell.intersection(shape) for cell, _ in pieces]
+            if all(part.geom_type == "Polygon" for part in clipped):
+                yield from ((item, part) for part in clipped)
+                continue
+        yield item, shape
+
+
+def wall_parts(axes, shell, outside, rooms, bays):
+    if shell.is_empty or shell.geom_type != "Polygon":
+        return axes, 0
+    exterior_ring = list(shell.exterior.coords)
+    parts, accessory_n = [], 0
+    for wall in axes:
+        outdoor_support = outside.buffer(wall.thickness) if outside is not None else None
+        along, across = (0, 1) if wall.horizontal else (1, 0)
+        cuts = {p[along] for p in exterior_ring if p[across] == wall.line and wall.lo < p[along] < wall.hi}
+        spans = []
+        points = [wall.lo, *sorted(cuts), wall.hi]
+        for lo, hi in zip(points, points[1:]):
+            center = list(wall.point((lo + hi) / 2))
+            probes = []
+            for sign in (-1, 1):
+                center[across] = wall.line + sign * wall.thickness * .55
+                probes.append(shell.covers(Point(center)))
+            inside = tuple(probes)
+            if spans and spans[-1][2] == inside:
+                spans[-1] = (spans[-1][0], hi, inside)
+            else:
+                spans.append((lo, hi, inside))
+        # Keep an outdoor-only fragment out of the dwelling model only when
+        # outdoor segmentation corroborates it and no indoor object claims it.
+        for lo, hi, inside in spans:
+            segment = LineString([wall.point(lo), wall.point(hi)])
+            band = segment.buffer(wall.thickness / 2, cap_style=2)
+            outdoor = (outdoor_support is not None and not segment.intersection(shell).length
+                       and segment.intersection(outdoor_support).length >= .85 * segment.length
+                       and not any(band.intersects(shape) for _, shape in bays)
+                       and not any(band.intersection(shape).area > .10 * band.area for _, shape in rooms))
+            if outdoor:
+                accessory_n += 1
+            elif (not any(inside) and hi-lo <= 2.0*wall.thickness
+                  and (lo == wall.lo or hi == wall.hi)
+                  and any(any(other_inside) and (start == hi or stop == lo)
+                          for start, stop, other_inside in spans)
+                  and not any(band.intersects(shape) for _, shape in bays)):
+                # Trim wall-band projections just beyond a supported junction.
+                continue
+            else:
+                parts.append(Axis(wall.horizontal, wall.line, lo, hi, wall.thickness,
+                                  exterior=inside.count(True) == 1))
+    return parts, accessory_n
 
 
 def contact_axes(wall, room):
@@ -255,9 +394,12 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
     def issue(code, message):
         diagnostics.append(Diagnostic(code=code, message=message))
 
-    detected_rooms, detected_bays, axes = [], [], []
+    detected_rooms, detected_bays, outdoor_shapes, axes = [], [], [], []
     for item in analysis.detections:
         if item.kind in ("outside", "railing"):
+            outside = polygon(item)
+            if outside.is_valid and item.score >= .50:
+                outdoor_shapes.append(outside)
             continue
         shape = polygon(item)
         if not shape.is_valid or shape.area <= 0:
@@ -287,27 +429,30 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
     if shell.is_empty or shell.geom_type != "Polygon" or shell.interiors:
         issue("unsupported_envelope", "Enveloppe unique fermée non vérifiée. Vérifiez les murs ou isolez un seul niveau.")
 
-    room_regions = []
-    for item, shape in detected_rooms:
-        # The official decoder can union two same-class rooms across a partition.
-        # Split only when detected closed wall cells explain substantially all of that polygon.
-        covered = [(cell, cell.intersection(shape)) for cell in cells]
-        enclosed = [piece for cell, piece in covered if piece.area >= .88 * cell.area]
-        coverage = sum(piece.area for piece in enclosed) / shape.area
-        if len(enclosed) > 1 and coverage >= .9 and all(piece.geom_type == "Polygon" for piece in enclosed):
-            room_regions.extend((item, piece) for piece in enclosed)
-        else:
-            room_regions.append((item, shape))
+    outside = unary_union(outdoor_shapes) if outdoor_shapes else None
+    axes, accessory_n = wall_parts(axes, shell, outside, detected_rooms, detected_bays)
+    if accessory_n:
+        diagnostics.append(Diagnostic(code="outdoor_wall_fragment", severity="warning",
+                                      message=f"{accessory_n} segment(s) extérieur(s) hors du bâtiment."))
+    free_cells, solid = clear_cells(cells, axes)
+    room_regions = separate_rooms(detected_rooms, free_cells, solid)
+    aperture_ranks = [opening_candidates(shape, axes) for _, shape in detected_bays]
+    apertures = [(axes[index], lo, hi) for ranked in aperture_ranks
+                 if ranked and (len(ranked) == 1 or ranked[1][0] - ranked[0][0] >= .23)
+                 for _, index, lo, hi in ranked[:1]]
 
-    rooms = []
+    rooms, occupied = [], []
     for index, (item, shape) in enumerate(room_regions, 1):
-        fit = room_fit(shape, item.label, item.score, index, axes, shell)
-        if fit is None or fit.iou < .72 or max(fit.added_fraction, fit.lost_fraction) > .22:
-            issue("irregular_room", f"Pièce {index} : rectangle et contours détectés incompatibles.")
-        elif any(box(*r.bounds).intersection(box(*fit.bounds)).area > 1e-5 for r in rooms):
-            issue("overlapping_rooms", f"Pièce {index} en conflit avec une autre pièce.")
+        fit = room_fit(shape, item.label, item.score, index, axes, shell, occupied, solid, apertures)
+        if fit is None:
+            unconstrained = occupied and room_fit(shape, item.label, item.score, index, axes, shell, solid=solid)
+            if unconstrained:
+                issue("overlapping_rooms", f"Pièce {index} en conflit avec une autre pièce.")
+            else:
+                issue("irregular_room", f"Pièce {index} : rectangle et contours détectés incompatibles.")
         else:
             rooms.append(fit)
+            occupied.append(box(*fit.bounds))
 
     for wall in axes:
         wall.rooms = [room.id for room in rooms if contact_axes(wall, room) is not None]
@@ -315,14 +460,11 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
         x, y = wall.point(midpoint)
         sample = wall.thickness * .65
         sides = ((x, y - sample), (x, y + sample)) if wall.horizontal else ((x - sample, y), (x + sample, y))
-        inside = [shell.covers(Point(p)) for p in sides]
-        wall.exterior = inside.count(True) == 1
-        if not any(inside):
+        if not any(shell.covers(Point(p)) for p in sides):
             issue("unconnected_wall", "Un mur est isolé hors de l'enveloppe détectée.")
 
     bays = []
-    for item, shape in detected_bays:
-        ranked = opening_candidates(shape, axes)
+    for (item, _), ranked in zip(detected_bays, aperture_ranks, strict=True):
         association = attached_opening(ranked, axes, rooms)
         if association is None:
             if not ranked:

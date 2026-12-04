@@ -1,8 +1,14 @@
+from types import SimpleNamespace
+
 import numpy as np
 
-from plan_import.analysis import Junction, RasterTransform
+from plan_import.analysis import Detection, Junction, RasterTransform
+from plan_import import inference
 from plan_import.inference import Prediction
-from plan_import.topology import Axis, RoomFit, attached_opening, merge_axes, opening_candidates, room_fit
+from plan_import.topology import (
+    Axis, RoomFit, attached_opening, clear_cells, merge_axes, opening_candidates,
+    room_fit, separate_rooms, wall_parts,
+)
 from plan_import.wall_recovery import recover_walls
 from shapely.geometry import box
 
@@ -47,3 +53,53 @@ def test_dense_wall_recovery_requires_geometric_corroboration():
     assert recovered.kind == "wall"
     assert min(x for x, _ in recovered.points) == 10
     assert recover_walls(prediction, [recovered], marks) == []
+
+
+def test_merged_room_is_split_by_clear_wall_cells_without_overwriting_another_room():
+    partition = Axis(False, 51, 0, 80, 6)
+    cells, solid = clear_cells([box(0, 0, 51, 80), box(51, 0, 100, 80)], [partition])
+    shape = box(0, 0, 100, 80)
+    item = Detection(kind="room", label="other", score=.8, points=list(shape.exterior.coords)[:-1])
+    assert [p.bounds for _, p in separate_rooms([(item, shape)], cells, solid)] == [
+        (0, 0, 48, 80), (54, 0, 100, 80),
+    ]
+    other = (item.model_copy(update={"label": "bedroom"}), box(0, 0, 48, 80))
+    assert [p.bounds for _, p in separate_rooms([(item, shape), other], cells, solid)] == [
+        shape.bounds, other[1].bounds,
+    ]
+
+
+def test_room_fit_can_use_observed_transition_and_keep_the_entrance_wall_face():
+    walls = [Axis(True, 100, 0, 130, 10), Axis(False, 130, 45, 100, 10),
+             Axis(True, 45, 65, 130, 10), Axis(False, 65, 0, 45, 10)]
+    main = box(65, 45, 130, 100)
+    alcove = box(47, 74, 65, 100)
+    shape = main.union(alcove)
+    _, solid = clear_cells([], walls)
+    room = room_fit(shape, "entry", .88, 1, walls, box(0, 0, 130, 100),
+                    [box(0, 50, 64, 95)], solid, [(walls[0], 82, 108)])
+    assert room.bounds == (65, 50, 125, 95)
+
+
+def test_outdoor_wall_requires_positive_evidence_and_cannot_claim_an_indoor_opening():
+    wall = Axis(False, 110, 12, 85, 6)
+    shell = box(0, 0, 90, 90)
+    outdoor = box(90, 10, 111, 88)
+    assert wall_parts([wall], shell, outdoor, [], []) == ([], 1)
+    assert len(wall_parts([wall], shell, None, [], [])[0]) == 1
+    assert len(wall_parts([wall], shell, outdoor, [], [(None, box(108, 20, 112, 36))])[0]) == 1
+
+
+def test_decoder_collapses_exact_aperture_duplicates_only(monkeypatch):
+    transform = RasterTransform(width=60, height=60, resized_width=60, resized_height=60,
+                                pad_left=0, pad_top=0, input_width=60, input_height=60)
+    original = np.array([(10, 20), (24, 20), (24, 24), (10, 24)])
+    nearby = original + (2, 0)
+    metadata = [{"class": kind, "type": "icon"} for kind in (2, 2, 2, 1)]
+    decoder = SimpleNamespace(get_polygons=lambda *args: ([original, original[::-1], nearby, original],
+                                                         metadata, [], []))
+    monkeypatch.setattr(inference, "load_model", lambda: (None, decoder, None, None))
+    prediction = Prediction(transform, "0" * 64, np.empty(0), np.zeros((12, 60, 60)),
+                            np.ones((11, 60, 60)), 0.)
+    decoded = inference.decode(b"floor plan", prediction, [])
+    assert [candidate.kind for candidate in decoded.detections] == ["door", "door", "window"]

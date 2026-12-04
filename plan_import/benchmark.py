@@ -9,7 +9,9 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+from statistics import median
 import subprocess
+from time import perf_counter
 from xml.dom import minidom
 
 import numpy as np
@@ -22,7 +24,7 @@ from .analysis import Detection, ImageAnalysis, OFFICIAL_SHA256, Record
 from .calibration import Reference
 from .conversion import Preview, convert
 from .evaluate import CLASSES, Truth, match, metric_errors, ratio, score
-from .inference import REVISION, ROOMS, decode, find_junctions, load_model, predict, upstream_source
+from .inference import REVISION, ROOMS, _peak_memory, decode, find_junctions, load_model, predict, upstream_source
 from .prediction_cache import cached_predict
 from .topology import polygon, reconstruct
 
@@ -189,7 +191,8 @@ def axis_shape(wall, lo, hi):
     return box(x1-dx, y1-dy, x2+dx, y2+dy)
 
 
-def topology_score(analysis, annotation, review):
+def topology_score(analysis, annotation, review, *, plan_path=None):
+    start = perf_counter()
     topology = reconstruct(analysis)
     walls = [axis_shape(w, w.lo, w.hi) for w in topology.walls]
     rooms = [box(*r.bounds) for r in topology.rooms]
@@ -199,6 +202,7 @@ def topology_score(analysis, annotation, review):
     actual = {"wall": walls, "room": rooms}
     actual.update({kind: [shape for k, _, shape in openings if k == kind] for kind in ("door", "window")})
     result = {"diagnostics": [d.model_dump() for d in topology.diagnostics],
+              "seconds": perf_counter() - start,
               "consistent": not any(d.severity == "error" for d in topology.diagnostics),
               "canonical_valid": None, "viewer_ready": review.viewer_ready}
     matches = {}
@@ -230,6 +234,9 @@ def topology_score(analysis, annotation, review):
             result["diagnostics"] = [d.model_dump() for d in exc.analysis.diagnostics]
         else:
             result.update(canonical_valid=True, warnings=warnings)
+            if plan_path is not None:
+                plan_path.write_text(plan.model_dump_json(indent=2), encoding="utf-8")
+                result["canonical_artifact"] = plan_path.name
             if review.metric_truth:
                 truth = Plan.model_validate_json(review.metric_truth.read_bytes())
                 result["metric_errors"] = metric_errors(plan, truth)
@@ -246,6 +253,11 @@ def summarize(rows):
     counts = np.array([n["junctions"] for n in network], dtype=int).sum(axis=0) if network else None
     attached = sum(x["attachment"]["correct"] for x in architecture)
     comparable = sum(x["attachment"]["reference_parent_known"] for x in architecture)
+
+    def median_or_none(values):
+        values = [value for value in values if value is not None]
+        return median(values) if values else None
+
     def aggregate(samples, kind):
         fields = ("matched", "predicted", "reference")
         return detection_rates(*(sum(record[kind][field] for record in samples) for field in fields))
@@ -263,6 +275,11 @@ def summarize(rows):
                                       sum(len(x["room_iou"]) for x in architecture)),
             "attachment_accuracy": ratio(attached, comparable),
             "attachment": {"correct": attached, "reference_parent_known": comparable},
+            "runtime_seconds_median": {
+                "network": median_or_none([n["seconds"] for n in network]),
+                "polygons": median_or_none([row.get("polygon_seconds") for row in rows]),
+                "topology": median_or_none([row.get("seconds") for row in architecture]),
+            },
             "consistent_rate": ratio(sum(row["consistent"] for row in architecture), len(rows))
                                if architecture else None,
             "canonical_n": len(canonical), "canonical_rate": ratio(sum(canonical), len(canonical)),
@@ -283,6 +300,33 @@ def save_overlay(path, image_path, analysis):
     for candidate in analysis.detections:
         draw.polygon([(x*sx, y*sy) for x, y in candidate.points],
                      fill=colors.get(candidate.kind, (160, 160, 160, 55)))
+    image.save(path)
+
+
+def save_topology_overlay(path, image_path, analysis, topology):
+    from PIL import Image, ImageDraw, ImageOps
+
+    with Image.open(image_path) as source:
+        image = ImageOps.exif_transpose(source).convert("RGB")
+    image.thumbnail((1200, 1200))
+    sx, sy = image.width / analysis.transform.width, image.height / analysis.transform.height
+    draw = ImageDraw.Draw(image, "RGBA")
+
+    def at(point):
+        return point[0] * sx, point[1] * sy
+
+    for room in topology.rooms:
+        x0, y0, x1, y1 = room.bounds
+        draw.rectangle([at((x0, y0)), at((x1, y1))], fill=(20, 171, 119, 48), outline=(20, 135, 103, 220))
+        draw.text(at((x0 + 2, y0 + 2)), room.id, fill=(0, 89, 63, 255))
+    for wall in topology.walls:
+        color = (30, 48, 128, 230) if wall.exterior or wall.rooms else (218, 34, 56, 230)
+        draw.line([at(wall.point(wall.lo)), at(wall.point(wall.hi))], fill=color, width=3)
+    for bay in topology.bays:
+        wall = topology.walls[bay.wall]
+        start = wall.lo + bay.offset
+        color = (231, 105, 10, 245) if bay.kind == "door" else (12, 144, 228, 245)
+        draw.line([at(wall.point(start)), at(wall.point(start + bay.width))], fill=color, width=6)
     image.save(path)
 
 
@@ -336,9 +380,11 @@ def run(folder, names, reviews, output, artifact_limit, evaluation, *, replay=No
                 if analysis is None:
                     analysis = decode(data, prediction, junctions, recover_wall_strips=recover_wall_strips)
                 record["polygon_seconds"] = analysis.postprocess_seconds
+                record["peak_working_set_mib"] = analysis.peak_working_set_mib
                 record["polygons"] = score(analysis, annotation.truth, THRESHOLD)
                 stage = "topology"
-                architecture = topology_score(analysis, annotation, review)
+                architecture = topology_score(analysis, annotation, review,
+                                              plan_path=output / f"plan-{index:04d}.json")
                 record["architecture"] = architecture
                 if architecture.get("failure_stage") or not architecture["consistent"]:
                     record["failure_stage"] = architecture.get("failure_stage", "topology")
@@ -347,10 +393,11 @@ def run(folder, names, reviews, output, artifact_limit, evaluation, *, replay=No
         except (OSError, RuntimeError, ValueError, IndexError, StopIteration, KeyError) as exc:
             record.update(failure_stage=stage, error=f"{type(exc).__name__}: {exc}")
         rows.append(record)
-        if analysis and (index == 1 or record.get("failure_stage")) and artifacts < artifact_limit:
+        if analysis and artifacts < artifact_limit:
             prefix = output / f"case-{index:04d}"
             prefix.with_suffix(".json").write_text(analysis.model_dump_json(indent=2), encoding="utf-8")
             save_overlay(prefix.with_suffix(".png"), image_path, analysis)
+            save_topology_overlay(output / f"{prefix.name}-topology.png", image_path, analysis, reconstruct(analysis))
             record["artifact"] = prefix.name
             artifacts += 1
         print(f"{index}/{len(names)} {name} {record.get('failure_stage', 'ok')}", flush=True)
@@ -430,6 +477,7 @@ def main():
               "wall_mask_recovery": args.recover_wall_strips,
               "input_resolution": int(os.environ.get("ARCHIGEN_CV_RESOLUTION", "512")) if not replay else None,
               "torch": str(torch.__version__), "python": platform.python_version(),
+              "process_peak_working_set_mib": _peak_memory(),
               "iou_threshold": THRESHOLD, "junction_radius_px": JUNCTION_RADIUS,
               "all": summarize(rows),
               "compatible_reviewed": summarize([r for r in rows if r["compatible"] is True]),

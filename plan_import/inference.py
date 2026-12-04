@@ -171,6 +171,7 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
     polygons, types, rooms, room_types = decoder.get_polygons(
         (heatmaps, regions.copy(), icons), 0.20, [1, 2])
     candidates = []
+    seen_apertures = set()
     diagnostics = []
     domain = box(0, 0, transform.width, transform.height)
 
@@ -184,6 +185,14 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
             return
         clipped = poly.intersection(domain)
         if clipped.geom_type == "Polygon" and clipped.area > 0:
+            if kind in ("door", "window"):
+                # The upstream icon decoder may emit the exact same contour
+                # twice for one heatmap peak pair. Keep one observation; all
+                # non-identical overlapping observations still reach topology.
+                identity = (kind, clipped.normalize().wkb)
+                if identity in seen_apertures:
+                    return
+                seen_apertures.add(identity)
             candidates.append(Detection(kind=kind, label=label, score=score,
                                         points=list(clipped.exterior.coords)[:-1],
                                         holes=[list(ring.coords)[:-1] for ring in clipped.interiors]))

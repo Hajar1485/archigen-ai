@@ -16,8 +16,8 @@
     "reason": "Two distinct level drawings sit side by side in F1, with a second raster also present."
   },
   "high_quality_architectural/5748": {
-    "compatible": true,
-    "reason": "Single orthogonal dwelling. The living rectangle can be trimmed at the adjacent bedroom while retaining 96.2% of the annotated living area. The exterior carport is an accessory zone. The source dimension 4800 mm is printed over the top porch between the two extension marks.",
+    "compatible": false,
+    "reason": "Single-level dwelling with an exterior carport. The source and SVG show a diagonal wall and doorway between the living area and northwest bedroom. Retained as a separate diagnostic case for the orthogonal importer. The source dimension 4800 mm is printed over the top porch between the two extension marks.",
     "calibration": {
       "start": [
         548,
