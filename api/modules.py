@@ -39,7 +39,13 @@ def status() -> dict[str, dict]:
     out = {}
     for name, (module_name, func_name) in _SPECS.items():
         try:
-            load(name)
+            fn = load(name)
+            if name == "plan_import":
+                from plan_import import import_plan
+                from plan_import.worker import readiness
+
+                if fn is import_plan and not readiness():
+                    raise ModuleUnavailable("Le moteur CubiCasa5K local n'est pas configuré.")
             out[name] = {"available": True, "module": module_name}
         except ModuleUnavailable as e:
             out[name] = {"available": False, "module": module_name, "reason": str(e)}

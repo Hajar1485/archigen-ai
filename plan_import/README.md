@@ -1,22 +1,156 @@
-# plan_import : import de plan + 3D (Personne 2)
+# Importer un plan architectural par vision
 
-À fournir : un module importable `plan_import` exposant
+Le module transforme une image PNG ou JPEG en candidats CubiCasa5K et en
+polygones, puis reconstruit un graphe orthogonal et le calibre. Le contrat
+`Plan` existant reste la sortie. FastAPI transmet le résultat valide aux vues
+SVG et Three.js V2 par le même parcours que les autres plans. Le planificateur,
+Ollama et le calcul thermique sont indépendants de l'import.
 
-```python
-def import_plan(image: bytes, known_dimension_m: float | None) -> dict:
-    """Image PNG/JPEG d'un plan -> JSON commun (voir common/schema.py), échelle fixée par une dimension connue."""
+## Environnement CPU local
+
+Les commandes suivantes utilisent PowerShell depuis la racine. Créer un
+environnement séparé à partir de Python 3.12 et installer les dépendances
+uniquement dans cet environnement.
+
+```powershell
+.venv/Scripts/python -m venv .venv-cv
+.venv-cv/Scripts/python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+.venv-cv/Scripts/python -m pip install -r plan_import/requirements-cv.txt gdown==5.2.0
+New-Item -ItemType Directory -Force .local-review | Out-Null
+git clone https://github.com/CubiCasa/CubiCasa5k.git .local-review/cubicasa5k
+git -C .local-review/cubicasa5k checkout --detach c34440266665a11f4484eb06cd2e4b7d72ad76c1
+.venv-cv/Scripts/gdown 1gRB7ez1e4H7a9Y09lLqRuna0luZO5VRK -O .local-review/model_best_val_loss_var.pkl
+Get-FileHash .local-review/model_best_val_loss_var.pkl -Algorithm SHA256
 ```
 
-Remplacer ce README par `__init__.py`. La sortie est validée par l'API contre `common.schema.Plan`.
-Responsabilités : prétraitement, segmentation CubiCasa5K (murs, portes, fenêtres), extraction géométrique. La vue Three.js dans `frontend/viewer/` consomme déjà le plan courant via `plan-changed` dans `#view3d`.
+Le fichier de la [page officielle des poids](https://drive.google.com/file/d/1gRB7ez1e4H7a9Y09lLqRuna0luZO5VRK/view)
+faisait 208 651 193 octets lors de la vérification. Le SHA-256 observé localement
+est `dd20b4e1bf1d670f2125107b079df06958b1ccd36e49a464ab739aeb00b8e7a2`.
+Ce sont les octets récupérés de cette page. Aucune somme signée par l'éditeur
+n'a été identifiée. Le worker vérifie ce digest et charge uniquement les poids
+avec `weights_only=True`, puis applique strictement `model_state`. La
+révision du dépôt amont doit correspondre et les fichiers suivis doivent
+rester intacts. Le code amont conserve sa licence CC BY-NC 4.0. Le dépôt
+Zenodo déclare CC BY-NC-SA 4.0 pour les données. Une licence distincte des
+poids reste à confirmer avant toute redistribution. [Code officiel](https://github.com/CubiCasa/CubiCasa5k/blob/c34440266665a11f4484eb06cd2e4b7d72ad76c1/LICENSE) · [Données](https://zenodo.org/records/2613548)
 
+Le worker cherche les chemins ci-dessus par défaut. `ARCHIGEN_CV_PYTHON`,
+`ARCHIGEN_CV_SOURCE` et `ARCHIGEN_CV_WEIGHTS` permettent une installation
+ailleurs. `ARCHIGEN_CV_SHA256` permet d'épingler explicitement un autre
+fichier vérifié. `ARCHIGEN_CV_DEVICE` vaut `cpu` par défaut. La résolution
+maximale par côté vaut 512. `ARCHIGEN_CV_RESOLUTION` accepte 128 à 768 pour
+des essais reproductibles.
 
-## Échelle et sortie du module
+## Démonstration et vérification
 
-1. Conserver les dimensions du raster original et les transformations de prétraitement.
-2. Produire masques et segments en pixels, reconstruire rectangles, axes partagés, relations et ouvertures.
-3. Associer une cote réelle à deux points identifiables dans l’image originale. `known_dimension_m` fournit seulement une longueur. La signature actuelle ne transporte ni les points ni l’identité du segment. Une cote détectée et vérifiée ou une autre référence traçable peut fournir cette association. Si elle manque, conserver un aperçu pixel hors du contrat métrique.
-4. Avec `s = longueur_m / longueur_px`, convertir les coordonnées des bords en `x = u × s` et `y = (H − v) × s`. Appliquer les transformations de recadrage avant la conversion. Renseigner les dimensions du raster, `scale_status="calibrated"`, `meters_per_pixel` et `scale_provenance`.
-5. Retourner le dictionnaire métrique. L’API étiquette la sortie `imported` et valide la calibration, y compris quand la source était omise. Une sortie non calibrée déclenche `502 invalid_module_output`. Une valeur positive de `known_dimension_m` seule ne suffit pas.
+```powershell
+.venv-cv/Scripts/python scripts/draw_cv_demo.py .local-review/cv-drawn-plan.png
+node scripts/prepare-viewer.mjs
+.venv/Scripts/python -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
 
-Premier jalon après revue : reproduire sur une image synthétique une distance connue du [plan simple](../data/examples/simple_floorplan.json). La 3D peut progresser en parallèle en utilisant [le guide frontend](../docs/threejs.md).
+Dans **Importer un plan**, choisir l'image et lancer une analyse en pixels.
+La superposition montre les sorties du réseau et du décodeur officiel.
+Sélectionner les extrémités du segment de cote (100,80) et (740,80), saisir
+8 m et relancer l'import. Le worker réutilise l'analyse de la même image.
+Cette image est un dessin architectural original et coté utilisé comme cas
+de démonstration. Le réseau traite ses pixels. Son résultat doit être
+distingué des tests unitaires qui fournissent des polygones eux-mêmes.
+
+Le test navigateur réel reproduit ces actions et crée cinq vues locales.
+
+```powershell
+node tests/browser/import.mjs .local-review/cv-drawn-plan.png 100 80 740 80 8
+node tests/browser/viewer.mjs
+.venv/Scripts/python -m pytest -q
+node --test tests/js/*.test.js
+```
+
+`ARCHIGEN_URL` sélectionne le port. `BROWSER_CHANNEL` et
+`BROWSER_EXECUTABLE` suivent la convention des tests du visualiseur.
+Les autres tests de CV utilisent des polygones contrôlés et ne demandent pas
+les poids. Le test de décodage nécessite Pillow. Installer pytest dans
+`.venv-cv`, puis lancer
+`.venv-cv/Scripts/python -m pytest --noconftest -p no:cacheprovider -q tests/test_cv_preprocess.py`.
+
+## Inference, topologie et calibrage
+
+- **Entrée.** La route accepte 15 Mio et le décodeur 16 mégapixels. Pillow valide
+  le format et applique EXIF. L'adaptateur compose sur fond blanc, préserve les
+  proportions, complète par padding, normalise RVB dans [−1, 1] et inverse le
+  redimensionnement. Le seul passage réseau traite un lot de taille un. Les
+  sorties sont 21 cartes de jonctions, 12 classes de régions et 11 de symboles.
+- **Adaptations amont.** La définition hourglass de la révision épinglée est
+  chargée sans l'import du modèle de pose utilisé pour l'initialisation
+  d'entraînement. `get_polygons` est réutilisé sur les probabilités officielles.
+  L'appel à `scipy.stats.mode` conserve une dimension pour reproduire l'API
+  historique. Les collections Shapely sont parcourues pour retenir les contours
+  polygonaux. Les scores sont des moyennes des probabilités régionales, pas des
+  probabilités d'exactitude architecturale.
+- **Géométrie.** Les coupes dans les bandes donnent l'axe et l'épaisseur.
+  Les doublons et fragments cohérents sont fusionnés. Au droit d'une
+  interruption, une jonction ou une baie doit soutenir la réparation.
+  Les murs aux intersections sont raccordés et nodés pour polygoniser
+  l'enveloppe. Les cellules fermées peuvent séparer deux pièces fusionnées
+  par le décodeur. Les rectangles se calent sur les parements des mêmes murs.
+  Les critères initiaux de rectangulation sont IoU ≥ 0,72 et fractions
+  d'aire ajoutée et perdue ≤ 0,22. Ces seuils restent à évaluer sur validation.
+- **Baies.** La distance normale, l'orientation et le recouvrement déterminent
+  un parent unique. La projection des bords donne la largeur et l'offset
+  depuis le premier point de l'axe. Inverser un mur implique
+  `nouvel_offset = longueur − ancien_offset − largeur`. Une baie en conflit
+  empêche l'import automatique. Le graphe d'accès ne traverse pas les fenêtres.
+- **Calibration.** Les points sont dans le raster original orienté EXIF,
+  en coordonnées continues mesurées depuis les bords. Le facteur
+  `s = distance_m / hypot(dx_px, dy_px)` convertit les mesures.
+  `x = u × s`, `y = (H − v) × s`. Les indices de prédiction sont ramenés
+  aux centres avant l'inversion du prétraitement. Three.js reçoit
+  `(x, hauteur, −y)`. Les clics et la cote sont conservés dans
+  `scale_provenance`. Une seule cote suppose une image rectifiée à échelle uniforme.
+- **Sortie.** La géométrie passe Pydantic et `validate_geometry(completed=True)`.
+  La hauteur des murs, les hauteurs et allèges de baie, et le nord restent
+  des hypothèses documentées. Le site, les matériaux et le paysage ne sont
+  pas extraits. Le visualiseur peut produire sa présentation illustrative.
+
+`POST /api/plan/import` accepte `image`, `known_dimension_m` et,
+ensemble, `x1`, `y1`, `x2`, `y2`. Le succès conserve
+`{plan, seconds, warnings?}` et ajoute `analysis` pour le producteur
+CubiCasa5K. Une analyse sans publication renvoie `{status, analysis, seconds}`
+et laisse le plan courant intact. Les états sont `calibration_required`,
+`invalid_calibration` et `unsupported_geometry`. Un producteur externe
+historique conserve sa signature (image, longueur). La vérification de santé
+statue sur la configuration du worker sans charger le réseau.
+
+Le premier profil vise les plans résidentiels orthogonaux, d'un niveau, avec
+pièces représentables en rectangles. Une enveloppe ouverte ou détachée,
+une pièce irrégulière, une mauvaise photo ou une baie orpheline peut justifier
+un refus. La qualité et la portée des détections s'apprécient sur l'aperçu.
+Un échec de publication conserve les polygones disponibles.
+
+## Colab, import hors ligne et évaluation
+
+Ouvrir [le notebook](../docs/cubicasa_colab.ipynb) dans Colab, choisir le GPU,
+charger le ZIP des sources CV et une image partageable. Le notebook télécharge
+les sources et le checkpoint, applique le même adaptateur et exporte le
+résultat pixel. Cette voie calcule le réseau hors ligne du serveur local.
+
+```powershell
+.venv-cv/Scripts/python -m plan_import.inference IMAGE --output .local-review/analysis.json
+.venv/Scripts/python -m plan_import.conversion .local-review/analysis.json --image IMAGE --points X1 Y1 X2 Y2 --metres DISTANCE --output .local-review/imported-plan.json
+```
+
+La CLI vérifie que le fichier d'analyse correspond à l'image par SHA-256. Le
+plan résultant peut être collé dans **Valider / afficher**.
+
+`python -m plan_import.evaluate manifest.json --iou 0.5 --output report.json`
+compare des analyses et références annotées. Le manifeste est une liste
+d'objets avec `analysis` et `truth` (chemins relatifs au manifeste),
+éventuellement `calibration` (objet `start`, `end`, `distance_m`),
+`metric_truth` (Plan indépendant avec les mêmes IDs vérifiés) et
+`viewer_ready` (observation d'un essai navigateur). Les annotations
+`truth` contiennent `image_sha256` et `detections` au format de
+`analysis.py`, transcrites depuis des annotations vérifiées dans le même
+repère pixel. Le rapport sépare segmentation, détection, classification
+des pièces appariées, erreurs métriques et taux de plans validés. Ajuster
+les seuils sur la validation, geler le protocole, puis mesurer le lot test.
+Aucun entraînement ni parcours du corpus complet n'est requis pour la démo.

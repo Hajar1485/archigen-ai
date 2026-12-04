@@ -1,0 +1,98 @@
+// Genuine model smoke test. Start the API with a configured CV worker first.
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+
+const [image, ...values] = process.argv.slice(2);
+const [x1, y1, x2, y2, metres] = values.map(Number);
+if (!image || values.length !== 5 || !values.every(v => Number.isFinite(Number(v))) || metres <= 0)
+  throw new Error("Usage: node tests/browser/import.mjs image.png x1 y1 x2 y2 metres");
+const baseURL = process.env.ARCHIGEN_URL ?? "http://127.0.0.1:8000";
+const output = ".local-review/screenshots";
+await mkdir(output, {recursive: true});
+const browser = await chromium.launch({headless: true,
+  channel: process.env.BROWSER_CHANNEL ?? "msedge",
+  executablePath: process.env.BROWSER_EXECUTABLE,
+  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]});
+try {
+  const page = await browser.newPage({baseURL, viewport: {width: 1360, height: 1000}});
+  const errorLogs = [];
+  page.on("pageerror", error => errorLogs.push(error.message));
+  await page.goto("/?exemple=simple");
+  await page.waitForSelector('#view3d[data-state="ready"]');
+  const original = await page.locator("#plan-json").inputValue();
+  await page.locator("#img-file").setInputFiles(image);
+  await page.locator("#img-stage").waitFor({state: "visible"});
+  const stage = page.locator("#img-stage");
+  const overlay = page.locator("#img-overlay");
+  await stage.screenshot({path: output + "/cv-01-input.png"});
+
+  const waitImport = async () => {
+    const result = page.waitForResponse(res => res.url().endsWith("/api/plan/import"), {timeout: 130000});
+    await page.click("#btn-import");
+    const response = await result;
+    assert.equal(response.status(), 200, await response.text());
+    return response.json();
+  };
+  const preview = await waitImport();
+  assert.equal(preview.status, "calibration_required");
+  assert.ok(preview.analysis.detections.some(d => d.kind === "wall"));
+  assert.match(preview.analysis.checkpoint_sha256, /^[a-f0-9]{64}$/);
+  await page.waitForSelector("#img-overlay .detection");
+  assert.equal(await page.locator("#plan-json").inputValue(), original);
+  await stage.screenshot({path: output + "/cv-02-detections.png"});
+  for (const [x,y] of [[x1,y1],[x2,y2]]) {
+    const coords = await overlay.evaluate((node, [px,py]) => {
+      const rect = node.getBoundingClientRect();
+      const size = node.viewBox.baseVal;
+      return {x: px / size.width * rect.width, y: py / size.height * rect.height};
+    }, [x,y]);
+    await overlay.click({position: coords});
+  }
+  await page.waitForSelector("#img-overlay .scale-reference", {state: "attached"});
+
+  await page.click("#img-reset");
+  assert.equal(await overlay.locator(".scale-reference").count(), 0);
+  // Reset was exercised above. Recreate the reference using the same image coordinates.
+  for (const [x,y] of [[x1,y1],[x2,y2]]) {
+    await overlay.scrollIntoViewIfNeeded();
+    const coords = await overlay.evaluate((node, [px,py]) => new DOMPoint(px,py)
+      .matrixTransform(node.getScreenCTM()).toJSON(), [x,y]);
+    await page.mouse.click(coords.x, coords.y);
+  }
+  await page.fill("#img-dim", String(metres));
+  const result = await waitImport();
+  assert.ok(result.plan, JSON.stringify(result.analysis?.diagnostics));
+  assert.equal(result.plan.source, "imported");
+  assert.equal(result.plan.import_metadata.scale_status, "calibrated");
+  await page.waitForFunction(id => JSON.parse(document.querySelector("#plan-json").value).plan_id === id, result.plan.plan_id);
+  await page.waitForSelector('#view3d[data-state="ready"] canvas');
+  await page.waitForSelector("#plan-warnings li");
+  assert.notEqual(await page.locator("#plan-json").inputValue(), original);
+  await page.locator("#plan-view").screenshot({path: output + "/cv-03-plan-2d.png"});
+  await page.locator("#plan-json").screenshot({path: output + "/cv-04-json.png"});
+  await page.locator("#view3d").screenshot({path: output + "/cv-05-maquette.png"});
+  await writeFile(output + "/../cv-browser-plan.json", JSON.stringify(result.plan, null, 2));
+  const validJson = await page.locator("#plan-json").inputValue();
+  const validSvg = await page.locator("#plan-view").innerHTML();
+  await page.locator("#img-file").setInputFiles({
+    name: "corrompu.png", mimeType: "image/png", buffer: Buffer.from("not a PNG")
+  });
+  const rejected = page.waitForResponse(res => res.url().endsWith("/api/plan/import"), {timeout: 130000});
+  await page.click("#btn-import");
+  const failure = await rejected;
+  assert.equal(failure.status(), 422);
+  assert.equal((await failure.json()).error.code, "invalid_image");
+  await page.waitForFunction(() => document.querySelector("#img-status").textContent.includes("échoué"));
+  assert.equal(await page.locator("#plan-json").inputValue(), validJson);
+  assert.equal(await page.locator("#plan-view").innerHTML(), validSvg);
+  assert.equal(await page.locator('#view3d[data-state="ready"] canvas').count(), 1);
+  assert.deepEqual(errorLogs, []);
+  console.log(JSON.stringify({image, rooms:result.plan.rooms.length, walls:result.plan.walls.length,
+    openings:result.plan.openings.length, scale:result.plan.import_metadata.meters_per_pixel,
+    previewSeconds:preview.seconds, inference:preview.analysis.inference_seconds,
+    postprocess:preview.analysis.postprocess_seconds, memoryMiB:preview.analysis.peak_working_set_mib,
+    seconds:result.seconds}));
+} finally {
+  await browser.close();
+}

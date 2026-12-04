@@ -1,0 +1,208 @@
+"""Isolated adapter for the official CubiCasa5K checkpoint and polygon decoder."""
+from __future__ import annotations
+
+import argparse
+import base64
+from contextlib import redirect_stdout
+from functools import lru_cache, partial
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from time import perf_counter
+from types import SimpleNamespace
+
+from .analysis import OFFICIAL_SHA256, Detection, Diagnostic, ImageAnalysis, Junction
+from .preprocess import InvalidImage, prepare
+
+REVISION = "c34440266665a11f4484eb06cd2e4b7d72ad76c1"
+ROOT = Path(__file__).resolve().parents[1]
+ROOMS = ("background", "outdoor", "wall", "kitchen", "living", "bedroom",
+         "bathroom", "entry", "railing", "storage", "garage", "other")
+SPLIT = (21, 12, 11)
+
+
+def file_digest(path: Path) -> str:
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+@lru_cache(maxsize=1)
+def load_model():
+    import torch
+    from scipy import stats
+
+    source = Path(os.environ.get("ARCHIGEN_CV_SOURCE", ROOT / ".local-review/cubicasa5k")).resolve()
+    checkpoint = Path(os.environ.get("ARCHIGEN_CV_WEIGHTS", ROOT / ".local-review/model_best_val_loss_var.pkl"))
+    if not source.is_dir() or not checkpoint.is_file():
+        raise RuntimeError("Configurez les sources CubiCasa5K et le checkpoint officiel.")
+    for arguments, expected in [(["rev-parse", "HEAD"], REVISION), (["status", "--porcelain", "--untracked-files=no"], "")]:
+        result = subprocess.run(["git", "-C", str(source), *arguments], check=True, capture_output=True, text=True)
+        if result.stdout.strip() != expected:
+            raise RuntimeError("Les sources CubiCasa5K doivent correspondre à la révision épinglée sans modifications.")
+    digest = file_digest(checkpoint)
+    expected = os.environ.get("ARCHIGEN_CV_SHA256", OFFICIAL_SHA256).lower()
+    if digest != expected:
+        raise RuntimeError("Le SHA-256 du checkpoint ne correspond pas à ARCHIGEN_CV_SHA256.")
+
+    device = os.environ.get("ARCHIGEN_CV_DEVICE", "cpu")
+    torch.set_num_threads(min(4, os.cpu_count() or 1))
+    # The unused pose-initialization model allocates a second network on import.
+    # Reuse the pinned class without importing that training-only dependency.
+    path = source / "floortrans/models/hg_furukawa_original.py"
+    original = path.read_text(encoding="utf-8")
+    pose_import = "from floortrans.models import model_1427"
+    if original.count(pose_import) != 1:
+        raise RuntimeError("Architecture CubiCasa5K inattendue.")
+    scope = {"__name__": "archigen_cubicasa_hourglass"}
+    exec(compile(original.replace(pose_import, ""), str(path), "exec"), scope)
+    model = scope["hg_furukawa_original"](sum(SPLIT))
+    payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    model.load_state_dict(payload["model_state"], strict=True)
+    del payload
+
+    sys.path.insert(0, str(source))
+    from floortrans import post_prosessing as decoder
+    # SciPy 1.11 changed the default mode output from an array to a scalar.
+    decoder.stats = SimpleNamespace(mode=partial(stats.mode, keepdims=True))
+    return model.eval().to(device), decoder, digest, device
+
+
+def _ring(points, transform):
+    return [transform.restore(x + .5, y + .5) for x, y in points]
+
+
+def _peak_memory():
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        class ProcessMemory(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [
+                (name, ctypes.c_size_t) for name in ("peak", "working", "pp", "p", "np_peak", "np", "page", "page_peak")
+            ]
+
+        memory = ProcessMemory()
+        ctypes.windll.kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        get_memory = ctypes.windll.psapi.GetProcessMemoryInfo
+        get_memory.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessMemory), wintypes.DWORD]
+        if get_memory(ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(memory), ctypes.sizeof(memory)):
+            return memory.peak / (1024 * 1024)
+    elif sys.platform.startswith("linux"):
+        import resource
+
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    return None
+
+
+def analyze(image: bytes) -> ImageAnalysis:
+    import numpy as np
+    import torch
+    from shapely.geometry import Polygon, box
+    from skimage.draw import polygon as rasterize
+    from skimage.feature import peak_local_max
+
+    longest = int(os.environ.get("ARCHIGEN_CV_RESOLUTION", "512"))
+    pixels, transform = prepare(image, longest)
+    model, decoder, digest, device = load_model()
+    start = perf_counter()
+    with torch.inference_mode():
+        output = model(torch.from_numpy(pixels).to(device)).cpu()
+        if tuple(output.shape[:2]) != (1, sum(SPLIT)) or not torch.isfinite(output).all():
+            raise RuntimeError("Sortie du réseau CubiCasa5K invalide.")
+        heatmaps, regions, icons = decoder.split_prediction(
+            output, (transform.input_height, transform.input_width), list(SPLIT))
+    infer_seconds = perf_counter() - start
+    start = perf_counter()
+    polygons, types, rooms, room_types = decoder.get_polygons(
+        (heatmaps, regions.copy(), icons), 0.20, [1, 2])
+    candidates = []
+    diagnostics = []
+    domain = box(0, 0, transform.width, transform.height)
+
+    def append(kind, label, points, holes, probabilities):
+        coords = np.asarray(points)
+        rr, cc = rasterize(coords[:, 1], coords[:, 0], probabilities.shape)
+        score = float(probabilities[rr, cc].mean()) if len(rr) else 0.0
+        poly = Polygon(_ring(points, transform), [_ring(ring, transform) for ring in holes])
+        if not poly.is_valid:
+            diagnostics.append(Diagnostic(code="invalid_polygon", message=f"Polygone {kind} invalide à vérifier."))
+            return
+        clipped = poly.intersection(domain)
+        if clipped.geom_type == "Polygon" and clipped.area > 0:
+            candidates.append(Detection(kind=kind, label=label, score=score,
+                                        points=list(clipped.exterior.coords)[:-1],
+                                        holes=[list(ring.coords)[:-1] for ring in clipped.interiors]))
+
+    for points, metadata in zip(polygons, types, strict=True):
+        cls = int(metadata["class"])
+        if metadata["type"] == "wall" and cls in (2, 8):
+            kind = ROOMS[cls]
+            append(kind, kind, points, [], regions[cls])
+        elif metadata["type"] == "icon" and cls in (1, 2):
+            kind = "window" if cls == 1 else "door"
+            append(kind, kind, points, [], icons[cls])
+
+    def polygon_parts(geometry):
+        if geometry.geom_type == "Polygon" and not geometry.is_empty:
+            yield geometry
+        elif geometry.geom_type in ("GeometryCollection", "MultiPolygon"):
+            for part in geometry.geoms:
+                yield from polygon_parts(part)
+
+    for polygon, metadata in zip(rooms, room_types, strict=True):
+        cls = int(metadata["class"])
+        if cls in (0, 2, 8):
+            continue
+        for part in polygon_parts(polygon):
+            append("outside" if cls == 1 else "room", ROOMS[cls], list(part.exterior.coords),
+                   [list(ring.coords) for ring in part.interiors], regions[cls])
+
+    junctions = []
+    for channel, values in enumerate(heatmaps):
+        area = values[:transform.resized_height, :transform.resized_width]
+        for y, x in peak_local_max(area, min_distance=3, threshold_abs=.2, num_peaks=100):
+            junctions.append(Junction(point=transform.restore(x + .5, y + .5),
+                                      channel=channel, score=float(np.clip(values[y, x], 0, 1))))
+    if not candidates:
+        diagnostics.append(Diagnostic(code="no_detections", message="Aucun contour exploitable détecté."))
+    if len(candidates) > 600:
+        diagnostics.append(Diagnostic(code="too_many_detections", message="Plan trop complexe pour cet import."))
+    return ImageAnalysis(image_sha256=hashlib.sha256(image).hexdigest(), model_revision=REVISION,
+                         checkpoint_sha256=digest, transform=transform, detections=candidates[:600],
+                         junctions=junctions, diagnostics=diagnostics, inference_seconds=infer_seconds,
+                         postprocess_seconds=perf_counter() - start, peak_working_set_mib=_peak_memory())
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("image", nargs="?", type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--worker", action="store_true")
+    args = parser.parse_args()
+    if args.worker:
+        for line in sys.stdin.buffer:
+            try:
+                with redirect_stdout(sys.stderr):
+                    analysis = analyze(base64.b64decode(line.strip(), validate=True))
+                result = {"analysis": analysis.model_dump(mode="json")}
+            except InvalidImage as exc:
+                result = {"error": str(exc), "code": "invalid_image"}
+            except Exception as exc:
+                print(f"CubiCasa5K: {type(exc).__name__}: {exc}", file=sys.stderr)
+                result = {"error": "Le moteur CubiCasa5K n'a pas pu analyser cette image.",
+                          "code": "inference_unavailable"}
+            print(json.dumps(result, allow_nan=False), flush=True)
+        return
+    if args.image is None or args.output is None:
+        parser.error("indiquer une image et --output")
+    analysis = analyze(args.image.read_bytes())
+    args.output.write_text(analysis.model_dump_json(indent=2), encoding="utf-8")
+    print(f"{len(analysis.detections)} polygones, {len(analysis.junctions)} jonctions. "
+          f"Inférence {analysis.inference_seconds:.2f} s, polygones {analysis.postprocess_seconds:.2f} s.")
+
+
+if __name__ == "__main__":
+    main()

@@ -87,10 +87,21 @@
         <button id="btn-generate">Générer le plan</button>
         <p id="gen-status" class="muted" role="status" hidden>Génération en cours… <span id="gen-timer" aria-hidden="true"></span></p>
 
-        <label>Ou importer une image de plan <small>(module Personne 2)</small></label>
+        <label for="img-file">Importer un plan (PNG ou JPEG)</label>
         <input type="file" id="img-file" accept="image/png,image/jpeg">
-        <input type="number" id="img-dim" step="0.01" min="0" placeholder="Une dimension connue (m) pour l'échelle">
-        <button id="btn-import">Importer l'image</button>
+        <div id="img-stage" class="import-stage" hidden>
+          <img id="img-preview" alt="Aperçu du plan importé">
+          <svg id="img-overlay" tabindex="0" aria-label="Deux points de calibration. Flèches pour déplacer le curseur, Entrée pour placer un point."></svg>
+        </div>
+        <label for="img-dim">Distance réelle entre les deux points (m)</label>
+        <input type="number" id="img-dim" step="any" min="0" placeholder="Ex. 3,50">
+        <div class="row import-actions">
+          <button id="btn-import" type="button">Analyser / importer</button>
+          <button id="img-reset" type="button" class="secondary" disabled>Effacer les points</button>
+        </div>
+        <label class="import-toggle"><input id="img-detections" type="checkbox" checked> Superposer les détections</label>
+        <p id="img-status" class="muted" role="status"></p>
+        <ul id="img-diagnostics" class="warnings" hidden></ul>
 
         <label>Ou coller / charger un plan JSON commun</label>
         <textarea id="plan-json" rows="8" spellcheck="false"></textarea>

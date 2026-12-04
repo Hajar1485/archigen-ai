@@ -1,0 +1,176 @@
+from copy import deepcopy
+
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.main import app
+from common.geometry_validation import validate_geometry
+from plan_import import worker
+from plan_import.analysis import Detection, ImageAnalysis, Junction, RasterTransform
+from plan_import.calibration import Reference
+from plan_import.conversion import Preview, convert
+from plan_import.topology import Axis, get_axis, join_axes, merge_axes, opening_candidate, polygon, reconstruct
+from plan_import.worker import WorkerError
+
+client = TestClient(app)
+
+
+def rectangle(kind, x0, y0, x1, y1, label=None):
+    return Detection(kind=kind, label=label or kind, score=.9,
+                     points=[(x0,y0), (x1,y0), (x1,y1), (x0,y1)])
+
+
+@pytest.fixture
+def analysis():
+    transform = RasterTransform(width=400, height=300, resized_width=400, resized_height=300,
+                                input_width=416, input_height=320, pad_left=0, pad_top=0)
+    data = [
+        rectangle("wall",45,45,355,55), rectangle("wall",45,245,355,255),
+        rectangle("wall",45,55,55,245), rectangle("wall",345,55,355,245),
+        rectangle("wall",195,55,205,245),
+        rectangle("room",55,55,195,245,"living"), rectangle("room",205,55,345,245,"bedroom"),
+        rectangle("door",80,245,120,255), rectangle("door",195,145,205,185),
+        rectangle("window",260,45,310,55),
+    ]
+    return ImageAnalysis(image_sha256="a"*64, checkpoint_sha256="b"*64, model_revision="test",
+                         transform=transform, detections=data,
+                         junctions=[Junction(point=(50,50), channel=0, score=.8)],
+                         inference_seconds=0, postprocess_seconds=0)
+
+
+@pytest.fixture
+def reference():
+    return Reference(start=(50,50), end=(350,50), distance_m=6)
+
+
+def test_metric_geometry_and_completed_profile(analysis, reference):
+    plan, warnings = convert(analysis, reference)
+    assert plan.source == "imported" and plan.unit == "m"
+    assert plan.site is None and plan.visualization is None
+    assert plan.import_metadata.meters_per_pixel == .02
+    assert plan.import_metadata.image_width_px == 400
+    assert "50" in plan.import_metadata.scale_provenance
+    assert len(plan.rooms) == 2 and len(plan.walls) == 5 and len(plan.openings) == 3
+    assert sum(w.exterior for w in plan.walls) == 4
+    assert plan.rooms[0].w == pytest.approx(2.8)
+    assert plan.rooms[0].y == pytest.approx(1.1)
+    partition = next(w for w in plan.walls if not w.exterior)
+    bay = next(o for o in plan.openings if o.wall_id == partition.id)
+    assert (bay.offset, bay.width) == pytest.approx((1.9, .8))
+    assert len(bay.connected_room_ids) == 2
+    assert partition.y1 > partition.y2  # vertical axes are oriented down the image
+    reversed_offset = abs(partition.y2-partition.y1) - bay.offset - bay.width
+    assert reversed_offset == pytest.approx(1.3)
+    assert not validate_geometry(plan, completed=True).errors
+    assert not validate_geometry(plan, completed=True).warnings
+    assert len(warnings) == 2
+
+
+def test_room_fit_retains_observations_and_rejects_irregular_room(analysis, reference):
+    analysis.detections[5].points = [(55,55),(195,55),(195,115),(115,115),(115,245),(55,245)]
+    with pytest.raises(Preview) as info:
+        convert(analysis, reference)
+    assert info.value.status == "unsupported_geometry"
+    assert any(d.code == "irregular_room" for d in info.value.analysis.diagnostics)
+    assert info.value.analysis.detections[5].points == analysis.detections[5].points
+
+
+def test_missing_reference_and_open_envelope(analysis, reference):
+    with pytest.raises(Preview, match="calibration_required"):
+        convert(analysis, None)
+    analysis.detections.pop(0)
+    with pytest.raises(Preview) as info:
+        convert(analysis, reference)
+    assert any(d.code == "unsupported_envelope" for d in info.value.analysis.diagnostics)
+
+
+@pytest.mark.parametrize("start,end", [((10,10),(10,10)), ((-1,50),(25,20)), ((50,50),(401,250))])
+def test_calibration_rejections(analysis, start, end):
+    with pytest.raises(Preview, match="invalid_calibration"):
+        convert(analysis, Reference(start=start, end=end, distance_m=1))
+
+
+def test_band_thickness_merge_and_intersection():
+    first = get_axis(polygon(rectangle("wall", 0,45,49,55)))
+    duplicate = get_axis(polygon(rectangle("wall", 1,46,40,56)))
+    next_axis = get_axis(polygon(rectangle("wall", 53,45,100,55)))
+    assert first.thickness == 10
+    merged = merge_axes([first, duplicate, next_axis], [], [(51,50)])
+    assert [(w.lo,w.hi) for w in merged] == [(0,100)]
+    stem = Axis(False, 50, 0, 46, 10)
+    join_axes([*merged, stem])
+    assert stem.hi == 50
+    through = Axis(False, 55, 0, 90, 10)
+    join_axes([*merged, through])
+    assert through.hi == 90
+    separate = merge_axes([Axis(True, 40, 0, 20, 10), Axis(True, 40, 30, 50, 10)], [], [])
+    assert len(separate) == 2
+
+
+def test_ambiguous_or_overlapping_openings_are_diagnostics(analysis):
+    opening = polygon(rectangle("door", 70, 45, 120, 55))
+    walls = [Axis(True, 50, 0, 150, 10), Axis(True, 51, 0, 150, 10)]
+    assert opening_candidate(opening, walls) is None
+    analysis.detections.append(deepcopy(analysis.detections[-1]))
+    assert any(d.code == "overlapping_openings" for d in reconstruct(analysis).diagnostics)
+
+
+def test_window_does_not_make_room_reachable(analysis, reference):
+    analysis.detections[-2].kind = "window"
+    _, warnings = convert(analysis, reference)
+    assert any("Accès" in warning and "room-2" in warning for warning in warnings)
+
+
+def upload(form=None):
+    return client.post("/api/plan/import", data=form,
+                       files={"image": ("plan.png", b"fixture", "image/png")})
+
+
+def test_api_preview_then_calibrated_plan(monkeypatch, analysis):
+    monkeypatch.setattr(worker, "ask", lambda data: analysis)
+    preview = upload().json()
+    assert preview["status"] == "calibration_required"
+    assert "plan" not in preview and len(preview["analysis"]["detections"]) == 10
+    form = {"x1":"50", "y1":"50", "x2":"350", "y2":"50", "known_dimension_m":"6"}
+    response = upload(form)
+    assert response.status_code == 200
+    assert response.json()["plan"]["import_metadata"]["scale_status"] == "calibrated"
+    assert len(response.json()["warnings"]) == 2
+    del form["y2"]
+    assert upload(form).status_code == 422
+
+
+def test_api_invalid_image_and_unavailable_worker(monkeypatch):
+    for code, status in (("invalid_image", 422), ("inference_unavailable", 503)):
+        def fail(_):
+            raise WorkerError(code, "diagnostic")
+        monkeypatch.setattr(worker, "ask", fail)
+        response = upload()
+        assert response.status_code == status
+        assert response.json()["error"]["code"] == code
+
+
+def test_transform_with_padding():
+    t = RasterTransform(width=200, height=100, resized_width=100, resized_height=50,
+                        input_width=128, input_height=64, pad_left=8, pad_top=4)
+    assert t.restore(58, 29) == (100, 50)
+
+
+def test_merged_semantic_polygon_is_split_by_observed_partition(analysis, reference):
+    analysis.detections[5:7] = [rectangle("room", 50, 50, 350, 250, "other")]
+    plan, _ = convert(analysis, reference)
+    assert len(plan.rooms) == 2
+    assert len(plan.openings) == 3
+
+
+def test_evaluation_reports_detection_and_room_confusion(analysis):
+    from plan_import.evaluate import Truth, score
+
+    truth = [item.model_copy() for item in analysis.detections]
+    truth[5].label = "other"
+    result = score(analysis, Truth(image_sha256=analysis.image_sha256, detections=truth), .5)
+    assert result["counts"]["window"]["matched"] == 1
+    assert result["counts"]["wall"]["boundary_error_px"] == [0] * 5
+    assert result["room_type_accuracy"] == .5
+    assert result["room_type_f1"]["bedroom"] == 1

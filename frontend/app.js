@@ -1,5 +1,6 @@
 // Interface ArchiGen AI : parcours plan -> thermique. Aucune donnée n'est injectée via innerHTML.
 import { connectViewer } from "./viewer/controller.js";
+import { connectPlanImport } from "./plan-import.js";
 const $ = (id) => document.getElementById(id);
 const releaseViewer = connectViewer($("view3d"));
 window.addEventListener("pagehide", e => { if (!e.persisted) releaseViewer(); });
@@ -180,15 +181,7 @@ $("btn-generate").onclick = (e) => guarded(e.target, async () => {
     stopWait();
   }
 });
-$("btn-import").onclick = (e) => guarded(e.target, async () => {
-  const f = $("img-file").files[0];
-  if (!f) throw new Error("Choisissez d'abord une image de plan.");
-  const fd = new FormData();
-  fd.append("image", f);
-  if ($("img-dim").value) fd.append("known_dimension_m", $("img-dim").value);
-  const r = await api("/api/plan/import", { method: "POST", body: fd });
-  setPlan(r.plan);
-});
+connectPlanImport({ api, setPlan, getPlan: () => currentPlan, showWarnings, showError });
 
 // ---------- thermique ----------
 const UNITS = { Relative_Compactness: "", Surface_Area: "m²", Wall_Area: "m²", Roof_Area: "m²", Overall_Height: "m", Glazing_Area: "ratio vitrage/sol" };
