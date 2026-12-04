@@ -6,8 +6,10 @@ from collections import Counter
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import platform
+import subprocess
 from xml.dom import minidom
 
 import numpy as np
@@ -16,11 +18,12 @@ from shapely.geometry import Polygon, box
 
 from common.schema import Plan
 
-from .analysis import Detection, Record
+from .analysis import Detection, ImageAnalysis, OFFICIAL_SHA256, Record
 from .calibration import Reference
 from .conversion import Preview, convert
 from .evaluate import CLASSES, Truth, match, metric_errors, ratio, score
-from .inference import REVISION, ROOMS, decode, find_junctions, load_model, predict
+from .inference import REVISION, ROOMS, decode, find_junctions, load_model, predict, upstream_source
+from .prediction_cache import cached_predict
 from .topology import polygon, reconstruct
 
 SPLITS = {"train": 4200, "val": 400, "test": 400}
@@ -241,6 +244,8 @@ def summarize(rows):
     canonical = [row.get("architecture", {}).get("canonical_valid") is True for row in calibrated_attempts]
     viewer = [row["viewer_ready"] for row in architecture if row["viewer_ready"] is not None]
     counts = np.array([n["junctions"] for n in network], dtype=int).sum(axis=0) if network else None
+    attached = sum(x["attachment"]["correct"] for x in architecture)
+    comparable = sum(x["attachment"]["reference_parent_known"] for x in architecture)
     def aggregate(samples, kind):
         fields = ("matched", "predicted", "reference")
         return detection_rates(*(sum(record[kind][field] for record in samples) for field in fields))
@@ -256,8 +261,8 @@ def summarize(rows):
             "architecture": {kind: aggregate(architecture, kind) for kind in ("wall", "room", "door", "window")},
             "room_fit_mean_iou": ratio(sum(sum(x["room_iou"]) for x in architecture),
                                       sum(len(x["room_iou"]) for x in architecture)),
-            "attachment_accuracy": ratio(sum(x["attachment"]["correct"] for x in architecture),
-                                         sum(x["attachment"]["reference_parent_known"] for x in architecture)),
+            "attachment_accuracy": ratio(attached, comparable),
+            "attachment": {"correct": attached, "reference_parent_known": comparable},
             "consistent_rate": ratio(sum(row["consistent"] for row in architecture), len(rows))
                                if architecture else None,
             "canonical_n": len(canonical), "canonical_rate": ratio(sum(canonical), len(canonical)),
@@ -281,7 +286,8 @@ def save_overlay(path, image_path, analysis):
     image.save(path)
 
 
-def run(folder, names, reviews, output, artifact_limit, evaluation):
+def run(folder, names, reviews, output, artifact_limit, evaluation, *, replay=None, cache=None,
+        recover_wall_strips=False):
     rows = []
     artifacts = 0
     for index, name in enumerate(names, 1):
@@ -293,12 +299,26 @@ def run(folder, names, reviews, output, artifact_limit, evaluation):
         analysis = None
         try:
             data = image_path.read_bytes()
-            prediction = predict(data)
-            junctions = find_junctions(prediction)
             digest = hashlib.sha256(data).hexdigest()
+            if replay is None:
+                if cache is None:
+                    prediction = predict(data)
+                else:
+                    _, _, checkpoint, device = load_model()
+                    prediction, record["cache_hit"] = cached_predict(cache, data, checkpoint, device)
+                junctions = find_junctions(prediction)
+                transform = prediction.transform
+            else:
+                analysis = ImageAnalysis.model_validate_json(replay[name].read_bytes())
+                expected = os.environ.get("ARCHIGEN_CV_SHA256", OFFICIAL_SHA256).lower()
+                if (analysis.image_sha256 != digest or analysis.model_revision != REVISION
+                        or analysis.checkpoint_sha256 != expected):
+                    raise ValueError("Saved analysis provenance does not match the raster/model")
+                transform = analysis.transform
             stage = "annotations"
-            annotation = read_annotation(image_path.parent, prediction.transform, digest)
+            annotation = read_annotation(image_path.parent, transform, digest)
             record["scope_candidate"] = annotation.scope_candidate
+            record["annotated_rooms"] = sum(d.kind == "room" for d in annotation.truth.detections)
             if evaluation != "architecture":
                 try:
                     record["network"] = {
@@ -313,7 +333,8 @@ def run(folder, names, reviews, output, artifact_limit, evaluation):
                     record.update(failure_stage="network_metrics", error=str(exc))
             if evaluation != "network":
                 stage = "polygon_extraction"
-                analysis = decode(data, prediction, junctions)
+                if analysis is None:
+                    analysis = decode(data, prediction, junctions, recover_wall_strips=recover_wall_strips)
                 record["polygon_seconds"] = analysis.postprocess_seconds
                 record["polygons"] = score(analysis, annotation.truth, THRESHOLD)
                 stage = "topology"
@@ -346,16 +367,37 @@ def main():
     parser.add_argument("--split", choices=tuple(SPLITS), default="val")
     parser.add_argument("--stage", choices=("network", "architecture", "both"), default="both")
     parser.add_argument("--limit", type=int, help="Evaluate this many official split entries in file order")
+    parser.add_argument("--selection", type=Path, help="JSON specifying explicit sample IDs in an official split")
     parser.add_argument("--reviews", type=Path, help="Independent scope, calibration and viewer observations")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--artifacts", type=int, default=12)
+    parser.add_argument("--replay", type=Path, help="Reuse decoded case JSON from an existing report")
+    parser.add_argument("--prediction-cache", type=Path, help="Local cache of raw model tensors")
+    parser.add_argument("--recover-wall-strips", action="store_true", help="Test dense wall-mask recovery")
     args = parser.parse_args()
-    if (args.limit is not None and args.limit < 1) or args.artifacts < 0:
+    if (args.limit is not None and args.limit < 1) or args.artifacts < 0 or (args.limit and args.selection):
         parser.error("Invalid limit or artifact count")
+    if args.replay and (args.stage != "architecture" or args.prediction_cache or args.recover_wall_strips):
+        parser.error("--replay requires --stage architecture and uses fixed decoded polygons")
 
     try:
         splits = read_splits(args.dataset)
         names = splits[args.split][:args.limit]
+        if args.selection:
+            selection = json.loads(args.selection.read_bytes())
+            names = selection["samples"]
+            if (selection["split"] != args.split or not names or len(names) != len(set(names))
+                    or not set(names) <= set(splits[args.split])):
+                raise ValueError("Explicit selection must contain unique IDs from the requested official split")
+        replay = None
+        if args.replay:
+            exported = json.loads((args.replay / "report.json").read_bytes())
+            source_cases = {r["sample"]: r.get("artifact") for r in exported["records"]}
+            if exported["split"] != args.split or tuple(source_cases) != tuple(names):
+                raise ValueError("Replay expects the exact original split and ordered cohort")
+            if any(not case or Path(case).name != case for case in source_cases.values()):
+                raise ValueError("Replay needs one exported analysis JSON per sample")
+            replay = {name: args.replay / f"{case}.json" for name, case in source_cases.items()}
         reviews = {}
         if args.reviews:
             entries = json.loads(args.reviews.read_bytes())
@@ -366,15 +408,27 @@ def main():
                 if review.metric_truth and not review.metric_truth.is_absolute():
                     review.metric_truth = args.reviews.parent / review.metric_truth
                 reviews[name] = review
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))
     args.output.mkdir(parents=True, exist_ok=True)
     write_json(args.output / "sample.json", {"split": args.split, "samples": names})
     import torch
-    _, _, digest, device = load_model()
-    rows = run(args.dataset, names, reviews, args.output, args.artifacts, args.stage)
+    if replay is None:
+        _, _, digest, device = load_model()
+    else:
+        upstream_source()
+        digest, device = exported["checkpoint_sha256"], "replay"
+    rows = run(args.dataset, names, reviews, args.output, args.artifacts, args.stage,
+               replay=replay, cache=args.prediction_cache, recover_wall_strips=args.recover_wall_strips)
+    revision = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    changes = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
     report = {"split": args.split, "stage": args.stage, "official_split_size": len(splits[args.split]),
               "model_revision": REVISION, "checkpoint_sha256": digest, "device": device,
+              "archigen_revision": revision or None,
+              "archigen_worktree_dirty": bool(changes.stdout.strip()) if changes.returncode == 0 else None,
+              "prediction_source": str(args.replay) if args.replay else "model",
+              "wall_mask_recovery": args.recover_wall_strips,
+              "input_resolution": int(os.environ.get("ARCHIGEN_CV_RESOLUTION", "512")) if not replay else None,
               "torch": str(torch.__version__), "python": platform.python_version(),
               "iou_threshold": THRESHOLD, "junction_radius_px": JUNCTION_RADIUS,
               "all": summarize(rows),
@@ -382,8 +436,22 @@ def main():
               "scope_candidates_unreviewed": summarize([r for r in rows if r["compatible"] is None
                                                         and r.get("scope_candidate") is True]),
               "records": rows}
+    styles = sorted({row["sample"].split("/")[0] for row in rows})
+    report["by_style"] = {style: summarize([r for r in rows if r["sample"].startswith(style + "/")])
+                          for style in styles}
+    bands = {"up_to_6": (0, 6), "7_to_15": (7, 15), "16_or_more": (16, float("inf"))}
+    report["by_annotated_room_count"] = {
+        name: summarize([r for r in rows if low <= r.get("annotated_rooms", -1) <= high])
+        for name, (low, high) in bands.items()
+    }
     write_json(args.output / "report.json", report)
     write_json(args.output / "failures.json", [r for r in rows if r.get("failure_stage")])
+    if replay is not None:
+        reference = exported["all"]["architecture"]
+        write_json(args.output / "comparison.json", {
+            kind: {"before": reference[kind], "after": report["all"]["architecture"][kind]}
+            for kind in ("wall", "room", "door", "window")
+        })
     write_json(args.output / "scope-review-template.json", {
         r["sample"]: {"compatible": r["compatible"], "reason": r["scope_reason"]} for r in rows
     })

@@ -35,18 +35,27 @@ def file_digest(path: Path) -> str:
 
 
 @lru_cache(maxsize=1)
-def load_model():
-    import torch
-    from scipy import stats
-
+def upstream_source():
     source = Path(os.environ.get("ARCHIGEN_CV_SOURCE", ROOT / ".local-review/cubicasa5k")).resolve()
-    checkpoint = Path(os.environ.get("ARCHIGEN_CV_WEIGHTS", ROOT / ".local-review/model_best_val_loss_var.pkl"))
-    if not source.is_dir() or not checkpoint.is_file():
-        raise RuntimeError("Configurez les sources CubiCasa5K et le checkpoint officiel.")
+    if not source.is_dir():
+        raise RuntimeError("Configurez les sources CubiCasa5K.")
     for arguments, expected in [(["rev-parse", "HEAD"], REVISION), (["status", "--porcelain", "--untracked-files=no"], "")]:
         result = subprocess.run(["git", "-C", str(source), *arguments], check=True, capture_output=True, text=True)
         if result.stdout.strip() != expected:
             raise RuntimeError("Les sources CubiCasa5K doivent correspondre à la révision épinglée sans modifications.")
+    sys.path.insert(0, str(source))
+    return source
+
+
+@lru_cache(maxsize=1)
+def load_model():
+    import torch
+    from scipy import stats
+
+    source = upstream_source()
+    checkpoint = Path(os.environ.get("ARCHIGEN_CV_WEIGHTS", ROOT / ".local-review/model_best_val_loss_var.pkl"))
+    if not checkpoint.is_file():
+        raise RuntimeError("Configurez le checkpoint officiel.")
     digest = file_digest(checkpoint)
     expected = os.environ.get("ARCHIGEN_CV_SHA256", OFFICIAL_SHA256).lower()
     if digest != expected:
@@ -68,7 +77,6 @@ def load_model():
     model.load_state_dict(payload["model_state"], strict=True)
     del payload
 
-    sys.path.insert(0, str(source))
     from floortrans import post_prosessing as decoder
     # SciPy 1.11 changed the default mode output from an array to a scalar.
     decoder.stats = SimpleNamespace(mode=partial(stats.mode, keepdims=True))
@@ -149,7 +157,8 @@ def analyze(image: bytes) -> ImageAnalysis:
     return decode(image, predict(image))
 
 
-def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | None = None) -> ImageAnalysis:
+def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | None = None,
+           *, recover_wall_strips: bool = False) -> ImageAnalysis:
     import numpy as np
     from shapely.geometry import Polygon, box
     from skimage.draw import polygon as rasterize
@@ -158,6 +167,7 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
     heatmaps, regions, icons = prediction.heatmaps, prediction.regions, prediction.icons
     _, decoder, _, _ = load_model()
     start = perf_counter()
+    junctions = find_junctions(prediction) if junctions is None else junctions
     polygons, types, rooms, room_types = decoder.get_polygons(
         (heatmaps, regions.copy(), icons), 0.20, [1, 2])
     candidates = []
@@ -202,13 +212,17 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
             append("outside" if cls == 1 else "room", ROOMS[cls], list(part.exterior.coords),
                    [list(ring.coords) for ring in part.interiors], regions[cls])
 
+    if recover_wall_strips:
+        from .wall_recovery import recover_walls
+
+        candidates.extend(recover_walls(prediction, candidates, junctions))
     if not candidates:
         diagnostics.append(Diagnostic(code="no_detections", message="Aucun contour exploitable détecté."))
     if len(candidates) > 600:
         diagnostics.append(Diagnostic(code="too_many_detections", message="Plan trop complexe pour cet import."))
     return ImageAnalysis(image_sha256=hashlib.sha256(image).hexdigest(), model_revision=REVISION,
                          checkpoint_sha256=prediction.checkpoint_sha256, transform=transform, detections=candidates[:600],
-                         junctions=find_junctions(prediction) if junctions is None else junctions,
+                         junctions=junctions,
                          diagnostics=diagnostics, inference_seconds=prediction.seconds,
                          postprocess_seconds=perf_counter() - start, peak_working_set_mib=_peak_memory())
 

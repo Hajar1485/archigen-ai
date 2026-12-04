@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from itertools import combinations
+from itertools import product
 from math import hypot
 from statistics import median
 
@@ -86,10 +86,13 @@ def get_axis(poly) -> Axis | None:
 def merge_axes(axes, detections, marks):
     merged = []
     for axis in sorted(axes, key=lambda w: (w.horizontal, w.line, w.lo)):
-        for other in merged:
+        index = 0
+        while index < len(merged):
+            other = merged[index]
             width = min(other.thickness, axis.thickness)
             if (other.horizontal != axis.horizontal or abs(other.line - axis.line) > .40 * width
                     or abs(other.thickness - axis.thickness) > .45 * max(other.thickness, axis.thickness)):
+                index += 1
                 continue
             gap_start, gap_end = min(other.hi, axis.hi), max(other.lo, axis.lo)
             gap = gap_end - gap_start
@@ -98,59 +101,90 @@ def merge_axes(axes, detections, marks):
                 opening = any(p.buffer(width / 2).covers(Point(middle)) for p in detections)
                 junction = any(hypot(x - middle[0], y - middle[1]) <= width for x, y in marks)
                 if not ((opening and gap <= 12 * width) or (junction and gap <= width)):
+                    index += 1
                     continue
-            # Keep the longer band's axis and thickness for nearly coincident fragments.
-            if axis.hi - axis.lo > other.hi - other.lo:
-                other.line, other.thickness = axis.line, axis.thickness
-            other.lo, other.hi = min(other.lo, axis.lo), max(other.hi, axis.hi)
-            break
-        else:
-            merged.append(axis)
+            representative = max((axis, other), key=lambda w: w.hi - w.lo)
+            axis = Axis(axis.horizontal, representative.line, min(other.lo, axis.lo),
+                        max(other.hi, axis.hi), representative.thickness)
+            merged.pop(index)
+            index = 0  # A supported fragment can bridge two previously separate groups.
+        merged.append(axis)
     return merged
 
 
 def join_axes(axes):
-    for a, b in combinations(axes, 2):
-        if a.horizontal == b.horizontal:
-            continue
-        # Half the receiving thickness connects bands ending at the other wall face.
-        a_pad, b_pad = .75 * b.thickness, .75 * a.thickness
-        if not (a.lo - a_pad <= b.line <= a.hi + a_pad and b.lo - b_pad <= a.line <= b.hi + b_pad):
-            continue
-        for wall, position, tolerance in ((a, b.line, a_pad), (b, a.line, b_pad)):
-            if abs(position - wall.lo) <= tolerance:
-                wall.lo = position
-            elif abs(position - wall.hi) <= tolerance:
-                wall.hi = position
+    # Use the original intervals for all decisions, so an earlier snap cannot
+    # manufacture support for a subsequent junction.
+    snaps = []
+    for wall in axes:
+        endpoints = []
+        for endpoint in (wall.lo, wall.hi):
+            candidates = [(abs(other.line - endpoint), other.line) for other in axes
+                          if other.horizontal != wall.horizontal
+                          and other.lo - .75*wall.thickness <= wall.line <= other.hi + .75*wall.thickness
+                          and abs(other.line - endpoint) <= .75*other.thickness]
+            endpoints.append(min(candidates)[1] if candidates else endpoint)
+        snaps.append(endpoints)
+    for wall, (lo, hi) in zip(axes, snaps, strict=True):
+        if hi > lo:
+            wall.lo, wall.hi = lo, hi
 
 
-def room_fit(shape, label, score, index, axes):
+def room_fit(shape, label, score, index, axes, shell=None):
     x0, y0, x1, y1 = shape.bounds
     bounds = [x0, y0, x1, y1]
+    choices = []
     for side, (horizontal, near) in enumerate(((False, True), (True, True), (False, False), (True, False))):
         lo, hi = (y0, y1) if not horizontal else (x0, x1)
-        best = None
+        faces = {}
         for wall in axes:
-            touch = min(hi, wall.hi) - max(lo, wall.lo)
-            if wall.horizontal != horizontal or touch < .40 * (hi - lo):
+            a, b = max(lo, wall.lo), min(hi, wall.hi)
+            if wall.horizontal != horizontal or b <= a:
                 continue
             face = wall.line + wall.thickness * (.5 if near else -.5)
-            distance = abs(face - bounds[side])
-            if distance <= max(2.5, 1.55 * wall.thickness):
-                item = (distance, -touch, face)
-                if best is None or item < best:
-                    best = item
-        if best is None:
+            if abs(face - bounds[side]) <= max(2.5, 1.55 * wall.thickness):
+                faces.setdefault(face, []).append((a, b))
+        candidates = []
+        for face, spans in faces.items():
+            covered, end = 0.0, lo
+            for a, b in sorted(spans):
+                covered += max(0.0, b - max(a, end))
+                end = max(end, b)
+            if covered >= .40 * (hi - lo):
+                candidates.append((abs(face - bounds[side]), -covered, face))
+        choices.append([face for _, _, face in sorted(candidates)[:3]])
+    # An open-plan zone can have a segmentation boundary without a wall.
+    # Retain that observed edge only with corroboration in both orientations.
+    soft_edges = [i for i, candidates in enumerate(choices) if not candidates]
+    if soft_edges:
+        anchored_x = bool(choices[0] or choices[2])
+        anchored_y = bool(choices[1] or choices[3])
+        if not (anchored_x and anchored_y and score >= .50 and shape.area >= .86*shape.envelope.area):
             return None
-        bounds[side] = best[2]
-    if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
-        return None
-    rectangle = box(*bounds)
-    overlap = rectangle.intersection(shape).area
-    iou = overlap / (rectangle.area + shape.area - overlap)
-    lost = (shape.area - overlap) / shape.area
-    added = (rectangle.area - overlap) / rectangle.area
-    return RoomFit(f"room-{index}", label if score >= .40 else "other", tuple(bounds), iou, lost, added)
+        for side in soft_edges:
+            choices[side] = [bounds[side]]
+    best = None
+    for candidate in product(*choices):
+        left, top, right, bottom = candidate
+        if left >= right or top >= bottom:
+            continue
+        rectangle = box(*candidate)
+        if shell is not None and not shell.covers(rectangle):
+            continue
+        # A segmentation-only edge must not enclose a wall that splits the zone.
+        if soft_edges and any(
+            (top+w.thickness/2 < w.line < bottom-w.thickness/2 and
+             min(right, w.hi)-max(left, w.lo) > .60*(right-left)) if w.horizontal
+            else (left+w.thickness/2 < w.line < right-w.thickness/2 and
+                  min(bottom, w.hi)-max(top, w.lo) > .60*(bottom-top)) for w in axes
+        ):
+            continue
+        overlap = rectangle.intersection(shape).area
+        iou = overlap / (rectangle.area + shape.area - overlap)
+        if best is None or iou > best.iou:
+            best = RoomFit(f"room-{index}", label if score >= .40 else "other", candidate, iou,
+                           (shape.area-overlap)/shape.area, (rectangle.area-overlap)/rectangle.area)
+    return best
 
 
 def contact_axes(wall, room):
@@ -162,26 +196,57 @@ def contact_axes(wall, room):
     return None
 
 
-def opening_candidate(shape, walls):
-    band = get_axis(shape)
-    if band is None:
-        return None
+def opening_candidates(shape, walls):
     ranked = []
     for i, wall in enumerate(walls):
-        if wall.horizontal != band.horizontal:
+        lo, hi, near, far = wall.span(shape.bounds)
+        width, depth = hi-lo, far-near
+        if width <= 0 or depth > 1.2*width:
             continue
-        distance = abs(band.line - wall.line)
-        beyond = max(wall.lo - band.lo, band.hi - wall.hi, 0)
-        if distance <= .8 * wall.thickness and beyond <= .15 * wall.thickness:
-            ranked.append(((distance + beyond) / wall.thickness, i))
-    ranked.sort()
+        distance = abs((near+far)/2 - wall.line)
+        clipped_lo, clipped_hi = max(wall.lo, lo), min(wall.hi, hi)
+        lost = width - (clipped_hi-clipped_lo)
+        if clipped_lo >= clipped_hi or lost > min(.10*width, .35*wall.thickness):
+            continue
+        strip = LineString([wall.point(wall.lo), wall.point(wall.hi)]).buffer(wall.thickness/2, cap_style=2)
+        overlap = shape.intersection(strip).area / shape.area
+        if distance <= .8*wall.thickness and overlap >= .32:
+            # Width versus depth still penalizes a cross-wall interpretation of almost square bays.
+            rank = (distance + lost)/wall.thickness + .25*(1-overlap) + .15*depth/width
+            ranked.append((rank, i, clipped_lo, clipped_hi))
+    return sorted(ranked)
+
+
+def opening_candidate(shape, walls):
+    ranked = opening_candidates(shape, walls)
     if not ranked or (len(ranked) > 1 and ranked[1][0] - ranked[0][0] < .23):
         return None
-    wall = walls[ranked[0][1]]
-    lo, hi = max(wall.lo, band.lo), min(wall.hi, band.hi)
-    if hi <= lo:
+
+    return ranked[0][1:]
+
+
+def attached_opening(ranked, walls, rooms):
+    if not ranked:
         return None
-    return ranked[0][1], lo, hi
+    matches = []
+    for rank, index, lo, hi in ranked:
+        if rank - ranked[0][0] >= .23:
+            break
+        wall = walls[index]
+        sides = [[], []]
+        for room in rooms:
+            span = contact_axes(wall, room)
+            if span is not None:
+                _, _, near, _ = wall.span(room.bounds)
+                sides[int(near > wall.line)].append((room.id, span))
+        groups = [[candidate] for side in sides for candidate in side] if wall.exterior else product(*sides)
+        for group in groups:
+            start = max(lo, *(span[0] for _, span in group))
+            end = min(hi, *(span[1] for _, span in group))
+            lost = (hi-lo)-(end-start)
+            if start < end and lost <= min(.10*(hi-lo), .35*wall.thickness):
+                matches.append((index, start, end, [room for room, _ in group]))
+    return matches[0] if len(matches) == 1 else None
 
 
 def reconstruct(analysis: ImageAnalysis) -> Topology:
@@ -236,11 +301,9 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
 
     rooms = []
     for index, (item, shape) in enumerate(room_regions, 1):
-        fit = room_fit(shape, item.label, item.score, index, axes)
+        fit = room_fit(shape, item.label, item.score, index, axes, shell)
         if fit is None or fit.iou < .72 or max(fit.added_fraction, fit.lost_fraction) > .22:
             issue("irregular_room", f"Pièce {index} : rectangle et contours détectés incompatibles.")
-        elif not shell.covers(box(*fit.bounds)):
-            issue("room_outside_envelope", f"Pièce {index} hors de l'enveloppe détectée.")
         elif any(box(*r.bounds).intersection(box(*fit.bounds)).area > 1e-5 for r in rooms):
             issue("overlapping_rooms", f"Pièce {index} en conflit avec une autre pièce.")
         else:
@@ -259,20 +322,16 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
 
     bays = []
     for item, shape in detected_bays:
-        association = opening_candidate(shape, axes)
+        ranked = opening_candidates(shape, axes)
+        association = attached_opening(ranked, axes, rooms)
         if association is None:
-            issue("ambiguous_opening", f"Baie {item.kind} : aucun mur parent unique et compatible.")
+            if not ranked:
+                issue("ambiguous_opening", f"Baie {item.kind} : aucun mur compatible.")
+            else:
+                issue("opening_adjacency", f"Baie {item.kind} : mur ou pièces desservies incertains.")
             continue
-        index, lo, hi = association
+        index, lo, hi, refs = association
         wall = axes[index]
-        refs = []
-        for room in rooms:
-            span = contact_axes(wall, room)
-            if span and span[0] - 1e-5 <= lo and hi <= span[1] + 1e-5:
-                refs.append(room.id)
-        if len(refs) != (1 if wall.exterior else 2):
-            issue("opening_adjacency", f"Baie {item.kind} : pièces desservies incertaines.")
-            continue
         offset, width = lo - wall.lo, hi - lo
         if any(b.wall == index and min(b.offset+b.width, offset+width) > max(b.offset, offset) + 1e-5 for b in bays):
             issue("overlapping_openings", "Deux baies détectées se recouvrent sur un mur.")
