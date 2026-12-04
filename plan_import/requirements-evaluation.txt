@@ -1,0 +1,4 @@
+-r requirements-cv.txt
+opencv-python-headless==4.11.0.86
+lmdb==1.6.2
+svgpathtools==1.7.1

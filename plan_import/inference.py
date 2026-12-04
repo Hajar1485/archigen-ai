@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import base64
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from functools import lru_cache, partial
 import hashlib
 import json
@@ -13,9 +14,13 @@ import subprocess
 import sys
 from time import perf_counter
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
-from .analysis import OFFICIAL_SHA256, Detection, Diagnostic, ImageAnalysis, Junction
+from .analysis import OFFICIAL_SHA256, Detection, Diagnostic, ImageAnalysis, Junction, RasterTransform
 from .preprocess import InvalidImage, prepare
+
+if TYPE_CHECKING:
+    import numpy as np
 
 REVISION = "c34440266665a11f4484eb06cd2e4b7d72ad76c1"
 ROOT = Path(__file__).resolve().parents[1]
@@ -97,12 +102,19 @@ def _peak_memory():
     return None
 
 
-def analyze(image: bytes) -> ImageAnalysis:
-    import numpy as np
+@dataclass
+class Prediction:
+    transform: RasterTransform
+    checkpoint_sha256: str
+    heatmaps: np.ndarray
+    regions: np.ndarray
+    icons: np.ndarray
+    seconds: float
+
+
+def predict(image: bytes) -> Prediction:
+    """Run the same preprocessing and model as the importer, before polygon extraction."""
     import torch
-    from shapely.geometry import Polygon, box
-    from skimage.draw import polygon as rasterize
-    from skimage.feature import peak_local_max
 
     longest = int(os.environ.get("ARCHIGEN_CV_RESOLUTION", "512"))
     pixels, transform = prepare(image, longest)
@@ -114,7 +126,37 @@ def analyze(image: bytes) -> ImageAnalysis:
             raise RuntimeError("Sortie du réseau CubiCasa5K invalide.")
         heatmaps, regions, icons = decoder.split_prediction(
             output, (transform.input_height, transform.input_width), list(SPLIT))
-    infer_seconds = perf_counter() - start
+    return Prediction(transform, digest, heatmaps, regions, icons, perf_counter() - start)
+
+
+def find_junctions(prediction: Prediction) -> list[Junction]:
+    import numpy as np
+    from skimage.feature import peak_local_max
+
+    transform = prediction.transform
+    junctions = []
+    for channel, values in enumerate(prediction.heatmaps):
+        area = values[transform.pad_top:transform.pad_top + transform.resized_height,
+                      transform.pad_left:transform.pad_left + transform.resized_width]
+        for y, x in peak_local_max(area, min_distance=3, threshold_abs=.2, num_peaks=100):
+            junctions.append(Junction(point=transform.restore(x + transform.pad_left + .5,
+                                                               y + transform.pad_top + .5),
+                                      channel=channel, score=float(np.clip(area[y, x], 0, 1))))
+    return junctions
+
+
+def analyze(image: bytes) -> ImageAnalysis:
+    return decode(image, predict(image))
+
+
+def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | None = None) -> ImageAnalysis:
+    import numpy as np
+    from shapely.geometry import Polygon, box
+    from skimage.draw import polygon as rasterize
+
+    transform = prediction.transform
+    heatmaps, regions, icons = prediction.heatmaps, prediction.regions, prediction.icons
+    _, decoder, _, _ = load_model()
     start = perf_counter()
     polygons, types, rooms, room_types = decoder.get_polygons(
         (heatmaps, regions.copy(), icons), 0.20, [1, 2])
@@ -160,19 +202,14 @@ def analyze(image: bytes) -> ImageAnalysis:
             append("outside" if cls == 1 else "room", ROOMS[cls], list(part.exterior.coords),
                    [list(ring.coords) for ring in part.interiors], regions[cls])
 
-    junctions = []
-    for channel, values in enumerate(heatmaps):
-        area = values[:transform.resized_height, :transform.resized_width]
-        for y, x in peak_local_max(area, min_distance=3, threshold_abs=.2, num_peaks=100):
-            junctions.append(Junction(point=transform.restore(x + .5, y + .5),
-                                      channel=channel, score=float(np.clip(values[y, x], 0, 1))))
     if not candidates:
         diagnostics.append(Diagnostic(code="no_detections", message="Aucun contour exploitable détecté."))
     if len(candidates) > 600:
         diagnostics.append(Diagnostic(code="too_many_detections", message="Plan trop complexe pour cet import."))
     return ImageAnalysis(image_sha256=hashlib.sha256(image).hexdigest(), model_revision=REVISION,
-                         checkpoint_sha256=digest, transform=transform, detections=candidates[:600],
-                         junctions=junctions, diagnostics=diagnostics, inference_seconds=infer_seconds,
+                         checkpoint_sha256=prediction.checkpoint_sha256, transform=transform, detections=candidates[:600],
+                         junctions=find_junctions(prediction) if junctions is None else junctions,
+                         diagnostics=diagnostics, inference_seconds=prediction.seconds,
                          postprocess_seconds=perf_counter() - start, peak_working_set_mib=_peak_memory())
 
 

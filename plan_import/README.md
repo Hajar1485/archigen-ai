@@ -129,10 +129,28 @@ Un échec de publication conserve les polygones disponibles.
 
 ## Colab, import hors ligne et évaluation
 
-Ouvrir [le notebook](../docs/cubicasa_colab.ipynb) dans Colab, choisir le GPU,
-charger le ZIP des sources CV et une image partageable. Le notebook télécharge
-les sources et le checkpoint, applique le même adaptateur et exporte le
-résultat pixel. Cette voie calcule le réseau hors ligne du serveur local.
+Ouvrir [le notebook](../docs/cubicasa_colab.ipynb) dans Colab avec Python 3.12.
+Créer une archive du code avec `git archive --format=zip -o .local-review/archigen-cv.zip HEAD`.
+Le notebook installe un environnement séparé, détecte CUDA, vérifie les poids
+et télécharge l'archive officielle sur Colab. Le premier essai prépare les
+10 premières entrées de `val.txt`, en conservant les listes officielles.
+Choisir `network`, `architecture` ou `both`. Le rapport distingue la
+segmentation et les jonctions brutes, l'extraction des polygones et la reconstruction.
+Les résultats du modèle n'entrent pas dans la revue de compatibilité.
+Compléter le fichier de revue fourni dans le ZIP à partir des images et
+des annotations. Renseigner une calibration uniquement lorsqu'elle a été
+vérifiée indépendamment. Les plans sans cote contribuent aux métriques
+en pixels. Le rapport quantifie la couverture de la conversion métrique.
+
+Le banc s'exécute aussi avec les dépendances de
+`plan_import/requirements-evaluation.txt` et
+`python -m plan_import.benchmark DATASET --split val --limit 10 --output RESULTS`.
+`DATASET` est le dossier contenant les trois listes officielles et les dossiers
+d'échantillons. `--reviews` prend le manifeste de revue. L'appariement de baies
+aux murs est évalué sur les associations attestées dans le SVG. Les sorties
+comprennent les dénominateurs, le rapport par plan et des fichiers de diagnostic.
+
+Pour une seule image, la CLI produit les résultats pixel hors ligne.
 
 ```powershell
 .venv-cv/Scripts/python -m plan_import.inference IMAGE --output .local-review/analysis.json
