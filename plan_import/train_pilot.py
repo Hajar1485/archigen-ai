@@ -124,14 +124,14 @@ def train(dataset, protocol, output, *, smoke=False, resume=False):
                 raise FileNotFoundError(dataset / name / member)
 
     device = os.environ.get("ARCHIGEN_CV_DEVICE", "cpu")
-    amp = torch.device(device).type == "cuda"
-    if not smoke and (not amp or not torch.cuda.is_available()):
+    cuda = torch.device(device).type == "cuda"
+    if not smoke and (not cuda or not torch.cuda.is_available()):
         raise RuntimeError("A CUDA device is required for the pilot. Use --smoke for CPU verification.")
-    if amp:
+    if cuda:
         os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.manual_seed(config["seed"])
     torch.backends.cudnn.benchmark = False
-    torch.use_deterministic_algorithms(True)
+    torch.use_deterministic_algorithms(True, warn_only=True)
     model, _, weight_hash, _ = load_model()
     if weight_hash != OFFICIAL_SHA256:
         raise ValueError("The pilot must start from the pinned official checkpoint")
@@ -139,31 +139,35 @@ def train(dataset, protocol, output, *, smoke=False, resume=False):
     parameters = [parameter.requires_grad_(True) for name in HEAD
                   for parameter in getattr(model, name).parameters()]
     optimizer = torch.optim.AdamW(parameters, lr=config["learning_rate"], weight_decay=.0001)
-    scaler = torch.amp.GradScaler("cuda", init_scale=1024, growth_interval=2000, enabled=amp)
     output.mkdir(parents=True, exist_ok=True)
     state_file = output / "resume.pt"
     candidate = output / "candidate.pkl"
     history_file = output / "history.json"
     run_spec = {"protocol_sha256": file_digest(protocol), "source": REVISION,
                 "baseline_sha256": weight_hash, "smoke": smoke, "device": device,
+                "precision": "float32", "deterministic_warn_only": True,
                 "manifests": {key: file_digest(protocol.parent / config[key]) for key in
                               ("train_manifest", "dev_manifest", "test_manifest")}}
     state = {"run": run_spec, "epoch": 0, "offset": 0, "updates": 0, "stale": 0,
              "best": None, "candidate_epoch": None, "records": [], "batches": []}
     if resume:
         state = torch.load(state_file, map_location="cpu", weights_only=True)
+        # The Colab FP32 pilot and earlier CPU smoke used a disabled scaler.
+        # Active AMP state belongs to a different numerical configuration.
+        if "precision" not in state["run"] and state.get("scaler") == {}:
+            state["run"].update(precision="float32", deterministic_warn_only=True)
         if state["run"] != run_spec:
             raise ValueError("Resume file belongs to a different run")
         for name, weights in state["heads"].items():
             getattr(model, name).load_state_dict(weights)
         optimizer.load_state_dict(state["optimizer"])
-        scaler.load_state_dict(state["scaler"])
+        state.pop("scaler", None)
     elif any(path.exists() for path in (state_file, candidate, history_file)) or list(output.glob("candidate-*.pkl")):
         raise FileExistsError(f"Use --resume or choose a new output directory: {output}")
 
     def checkpoint():
         save_atomic({**state, "heads": {name: getattr(model, name).state_dict() for name in HEAD},
-                     "optimizer": optimizer.state_dict(), "scaler": scaler.state_dict()}, state_file)
+                     "optimizer": optimizer.state_dict()}, state_file)
         temporary = history_file.with_suffix(".tmp")
         temporary.write_text(json.dumps({key: state[key] for key in (
             "run", "epoch", "offset", "updates", "records", "batches")}, indent=2) + "\n")
@@ -172,8 +176,7 @@ def train(dataset, protocol, output, *, smoke=False, resume=False):
     def forward(name, augment=None):
         pixels, labels, heatmaps = (
             value.to(device) for value in load_example(dataset / name, config["resolution"], augment))
-        with torch.autocast(torch.device(device).type, enabled=amp, dtype=torch.float16):
-            predictions = model(pixels)
+        predictions = model(pixels)
         if predictions.shape != (1, sum(SPLIT), *labels.shape[-2:]):
             raise RuntimeError(f"Unexpected model output dimensions: {tuple(predictions.shape)}")
         values = losses(predictions, labels, heatmaps)
@@ -200,14 +203,12 @@ def train(dataset, protocol, output, *, smoke=False, resume=False):
             start = perf_counter()
             optimizer.zero_grad(set_to_none=True)
             values = forward(names[index], random.Random(config["seed"] + epoch * len(names) + index))
-            scaler.scale(values[0]).backward()
-            scaler.unscale_(optimizer)
+            values[0].backward()
             gradient = torch.nn.utils.clip_grad_norm_(parameters, 1, error_if_nonfinite=True)
             if gradient.item() <= 0:
                 raise RuntimeError("The supervised loss produced no output-head gradient")
             before = parameters[0].detach().clone() if smoke else None
-            scaler.step(optimizer)
-            scaler.update()
+            optimizer.step()
             if smoke and torch.equal(before, parameters[0].detach()):
                 raise RuntimeError("Smoke test did not update pretrained parameters")
             state["batches"].append({"step": state["updates"] + 1, "sample": names[index],
@@ -221,7 +222,7 @@ def train(dataset, protocol, output, *, smoke=False, resume=False):
 
         record = {"epoch": epoch + 1, "train_losses": np.mean(
             [row["losses"] for row in state["batches"][-len(names):]], axis=0).tolist()}
-        if amp:
+        if cuda:
             record["peak_gpu_allocated_mib"] = torch.cuda.max_memory_allocated(device) / 2**20
             record["peak_gpu_reserved_mib"] = torch.cuda.max_memory_reserved(device) / 2**20
         if dev_names:

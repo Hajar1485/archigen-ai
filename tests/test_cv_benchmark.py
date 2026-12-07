@@ -3,7 +3,9 @@ import numpy as np
 import pytest
 
 from plan_import.analysis import Junction, RasterTransform
-from plan_import.benchmark import confusion, junction_counts, labels_in_raster, read_splits, segmentation_rates, summarize
+from plan_import.benchmark import (confusion, interior_region_macros, junction_counts, labels_in_raster,
+                                   read_splits, segmentation_rates, summarize)
+from plan_import.inference import ROOMS
 
 
 def test_padding_is_excluded_and_mask_scores_keep_the_truth_denominator():
@@ -27,6 +29,21 @@ def test_junctions_match_once_and_require_the_correct_channel():
     counts = junction_counts(predicted, {1: [(10, 10), (20, 20)]})
     assert counts[1] == [1, 2, 2]
     assert counts[2] == [0, 1, 0]
+
+
+def test_interior_region_macro_excludes_nonrooms_and_classes_absent_from_truth():
+    matrix = np.zeros((len(ROOMS), len(ROOMS)), dtype=int)
+    background, wall, kitchen, living, garage = (ROOMS.index(name) for name in
+                                               ("background", "wall", "kitchen", "living", "garage"))
+    matrix[background, background] = 100
+    matrix[wall, wall] = 20
+    matrix[kitchen, kitchen] = 8
+    matrix[kitchen, garage] = 2
+    matrix[living, background] = 2
+    metrics = interior_region_macros(segmentation_rates(matrix, ROOMS)["classes"])
+    assert metrics["classes"] == ["kitchen", "living"]
+    assert metrics["iou"] == .4
+    assert metrics["f1"] == pytest.approx(4/9)
 
 
 def test_official_split_order_and_leakage_checks(tmp_path):

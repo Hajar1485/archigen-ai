@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
-from statistics import median
+from statistics import mean, median
 import subprocess
 from time import perf_counter
 from xml.dom import minidom
@@ -187,6 +187,15 @@ def segmentation_rates(matrix, labels):
     return {"classes": result, "miou": ratio(sum(ious), len(ious))}
 
 
+def interior_region_macros(classes):
+    represented = [name for name in ROOMS
+                   if name not in {"background", "outdoor", "wall", "railing"}
+                   and classes[name]["reference"] > 0]
+    return {"classes": represented,
+            "iou": mean(classes[name]["iou"] for name in represented) if represented else None,
+            "f1": mean(classes[name]["f1"] for name in represented) if represented else None}
+
+
 def axis_shape(wall, lo, hi):
     x1, y1 = wall.point(lo)
     x2, y2 = wall.point(hi)
@@ -256,6 +265,7 @@ def summarize(rows):
     counts = np.array([n["junctions"] for n in network], dtype=int).sum(axis=0) if network else None
     attached = sum(x["attachment"]["correct"] for x in architecture)
     comparable = sum(x["attachment"]["reference_parent_known"] for x in architecture)
+    regions = segmentation_rates(np.sum([n["regions"] for n in network], axis=0), ROOMS) if network else None
 
     def median_or_none(values):
         values = [value for value in values if value is not None]
@@ -267,7 +277,7 @@ def summarize(rows):
 
     return {"sample_n": len(rows), "network_n": len(network), "polygon_n": len(polygons),
             "architecture_n": len(architecture),
-            "network": {"regions": segmentation_rates(np.sum([n["regions"] for n in network], axis=0), ROOMS),
+            "network": {"regions": regions, "interior_regions": interior_region_macros(regions["classes"]),
                         "icons": segmentation_rates(np.sum([n["icons"] for n in network], axis=0), ICONS),
                         "junctions": detection_rates(*map(int, counts.sum(axis=0))),
                         "junctions_by_channel": [detection_rates(*map(int, channel)) for channel in counts]}

@@ -8,7 +8,7 @@ const [x1, y1, x2, y2, metres] = values.map(Number);
 if (!image || values.length !== 5 || !values.every(v => Number.isFinite(Number(v))) || metres <= 0)
   throw new Error("Usage: node tests/browser/import.mjs image.png x1 y1 x2 y2 metres");
 const baseURL = process.env.ARCHIGEN_URL ?? "http://127.0.0.1:8000";
-const output = ".local-review/screenshots";
+const output = process.env.ARCHIGEN_IMPORT_ARTIFACT_DIR ?? ".local-review/screenshots";
 await mkdir(output, {recursive: true});
 const browser = await chromium.launch({headless: true,
   channel: process.env.BROWSER_CHANNEL ?? "msedge",
@@ -38,6 +38,8 @@ try {
   assert.equal(preview.status, "calibration_required");
   assert.ok(preview.analysis.detections.some(d => d.kind === "wall"));
   assert.match(preview.analysis.checkpoint_sha256, /^[a-f0-9]{64}$/);
+  if (process.env.ARCHIGEN_CV_SHA256)
+    assert.equal(preview.analysis.checkpoint_sha256, process.env.ARCHIGEN_CV_SHA256);
   await page.waitForSelector("#img-overlay .detection");
   assert.equal(await page.locator("#plan-json").inputValue(), original);
   await stage.screenshot({path: output + "/cv-02-detections.png"});
@@ -62,6 +64,8 @@ try {
   }
   await page.fill("#img-dim", String(metres));
   const result = await waitImport();
+  if (process.env.ARCHIGEN_IMPORT_ARTIFACT_DIR)
+    await writeFile(output + "/import-response.json", JSON.stringify(result, null, 2));
   assert.ok(result.plan, JSON.stringify(result.analysis?.diagnostics));
   assert.equal(result.plan.source, "imported");
   assert.equal(result.plan.import_metadata.scale_status, "calibrated");
@@ -72,7 +76,9 @@ try {
   await page.locator("#plan-view").screenshot({path: output + "/cv-03-plan-2d.png"});
   await page.locator("#plan-json").screenshot({path: output + "/cv-04-json.png"});
   await page.locator("#view3d").screenshot({path: output + "/cv-05-maquette.png"});
-  await writeFile(output + "/../cv-browser-plan.json", JSON.stringify(result.plan, null, 2));
+  const planPath = process.env.ARCHIGEN_IMPORT_ARTIFACT_DIR ? output + "/plan.json"
+    : output + "/../cv-browser-plan.json";
+  await writeFile(planPath, JSON.stringify(result.plan, null, 2));
   const validJson = await page.locator("#plan-json").inputValue();
   const validSvg = await page.locator("#plan-view").innerHTML();
   await page.locator("#img-file").setInputFiles({
