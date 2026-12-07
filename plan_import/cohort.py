@@ -1,4 +1,4 @@
-"""Preselect official validation plans from SVGs, independently of inference."""
+"""Preselect official plans from SVGs, independently of inference."""
 from __future__ import annotations
 
 import argparse
@@ -71,9 +71,10 @@ def inspect_annotation(folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
+    parser.add_argument("--split", choices=("train", "val", "test"), default="val")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    official = read_splits(args.dataset)["val"]
+    official = read_splits(args.dataset)[args.split]
     records = {}
     for name in official:
         folder = args.dataset / name
@@ -85,9 +86,9 @@ def main():
             records[name] = {"candidate": False, "signals": ["annotation_requires_review"], "error": str(exc)}
     candidates = [name for name, record in records.items() if record["candidate"]]
     args.output.mkdir(parents=True, exist_ok=True)
-    write_json(args.output / "scope-signals.json", {"split": "val", "official_n": len(official), "records": records})
-    write_json(args.output / "candidates.json", {"split": "val", "samples": candidates})
-    print(f"{len(candidates)} candidates from {len(records)} available official validation SVGs")
+    write_json(args.output / "scope-signals.json", {"split": args.split, "official_n": len(official), "records": records})
+    write_json(args.output / "candidates.json", {"split": args.split, "samples": candidates})
+    print(f"{len(candidates)} candidates from {len(records)} available official {args.split} SVGs")
 
 
 if __name__ == "__main__":

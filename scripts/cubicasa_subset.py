@@ -73,8 +73,12 @@ class RemoteZip(io.RawIOBase):
         return self.buffer[start-self.start:stop-self.start]
 
 
-def extract(output, limit, expected_samples=None, selection=None, *, annotations_only=False, workers=1):
-    with ZipFile(RemoteZip()) as archive:
+def extract(output, limit, expected_samples=None, selection=None, *, annotations_only=False,
+            workers=1, split="val", local_archive=None):
+    def open_archive():
+        return ZipFile(local_archive if local_archive is not None else RemoteZip())
+
+    with open_archive() as archive:
         members = set(archive.namelist())
         roots = [PurePosixPath(name).parent for name in members
                  if PurePosixPath(name).name == "val.txt"]
@@ -82,11 +86,11 @@ def extract(output, limit, expected_samples=None, selection=None, *, annotations
                                                  for split in ("train", "val", "test"))]
         split_data = {split: archive.read(str(prefix / f"{split}.txt"))
                       for split in ("train", "val", "test")}
-        official = [line.strip().strip("/") for line in split_data["val"].decode("utf-8-sig").splitlines()
+        official = [line.strip().strip("/") for line in split_data[split].decode("utf-8-sig").splitlines()
                     if line.strip()]
         names = official[:limit] if selection is None else selection
         if len(set(names)) != len(names) or not set(names) <= set(official):
-            raise ValueError("Requested sample IDs must be unique official validation IDs")
+            raise ValueError(f"Requested sample IDs must be unique official {split} IDs")
         if expected_samples is not None and names != expected_samples:
             raise ValueError("The requested selection does not match the exported experiment cohort")
         output.mkdir(parents=True, exist_ok=True)
@@ -120,7 +124,7 @@ def extract(output, limit, expected_samples=None, selection=None, *, annotations
             extract_members(archive, names)
         else:
             def extract_batch(batch):
-                with ZipFile(RemoteZip()) as reader:
+                with open_archive() as reader:
                     extract_members(reader, batch)
 
             with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -132,7 +136,9 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--limit", type=int, default=10)
     parser.add_argument("--cohort", type=Path, help="Expected benchmark sample.json")
-    parser.add_argument("--selection", type=Path, help="An explicit official validation sample.json")
+    parser.add_argument("--selection", type=Path, help="An explicit official sample.json")
+    parser.add_argument("--split", choices=("train", "val", "test"), default="val")
+    parser.add_argument("--archive", type=Path, help="Reuse an existing local official ZIP")
     parser.add_argument("--annotations-only", action="store_true", help="Fetch SVG and second-floor presence only")
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=1)
     args = parser.parse_args()
@@ -140,7 +146,8 @@ if __name__ == "__main__":
         parser.error("--limit must be in [1, 400]")
     samples = json.loads(args.cohort.read_bytes())["samples"] if args.cohort else None
     selection = json.loads(args.selection.read_bytes()) if args.selection else None
-    if selection is not None and selection["split"] != "val":
-        parser.error("Only validation selection is supported")
+    if selection is not None and selection["split"] != args.split:
+        parser.error("The selection split must match --split")
     extract(args.output, args.limit, samples, selection and selection["samples"],
-            annotations_only=args.annotations_only, workers=args.workers)
+            annotations_only=args.annotations_only, workers=args.workers,
+            split=args.split, local_archive=args.archive)

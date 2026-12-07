@@ -514,6 +514,8 @@ def main():
               "input_resolution": fixed_resolution() if not (replay or adaptive_replay) else None,
               "torch": str(torch.__version__), "python": platform.python_version(),
               "process_peak_working_set_mib": _peak_memory(),
+              "cuda_peak_allocated_mib": (torch.cuda.max_memory_allocated(device) / 2**20
+                                          if device.startswith("cuda") else None),
               "iou_threshold": THRESHOLD, "junction_radius_px": JUNCTION_RADIUS,
               "all": summarize(rows),
               "compatible_reviewed": summarize([r for r in rows if r["compatible"] is True]),
