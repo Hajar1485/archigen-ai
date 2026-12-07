@@ -24,8 +24,9 @@ from .analysis import Detection, ImageAnalysis, OFFICIAL_SHA256, Record
 from .calibration import Reference
 from .conversion import Preview, convert
 from .evaluate import CLASSES, Truth, match, metric_errors, ratio, score
-from .inference import REVISION, ROOMS, _peak_memory, decode, find_junctions, load_model, predict, upstream_source
+from .inference import REVISION, ROOMS, _peak_memory, decode, find_junctions, fixed_resolution, load_model, predict, upstream_source
 from .prediction_cache import cached_predict
+from .selection import RESOLUTIONS, select_analysis
 from .topology import polygon, reconstruct
 
 SPLITS = {"train": 4200, "val": 400, "test": 400}
@@ -94,6 +95,8 @@ def read_annotation(folder, transform, fingerprint):
         classes = group.getAttribute("class").split()
         if tag in ("Wall", "Door", "Window"):
             label = kind = tag.lower()
+        elif "Railing" in classes and any(child.nodeName == "polygon" for child in group.childNodes):
+            label = kind = "railing"
         elif "Space" in classes:
             index = classes.index("Space") + 1
             class_id = rooms_selected.get(classes[index], 11) if index < len(classes) else 11
@@ -277,9 +280,12 @@ def summarize(rows):
             "attachment": {"correct": attached, "reference_parent_known": comparable},
             "runtime_seconds_median": {
                 "network": median_or_none([n["seconds"] for n in network]),
+                "inference_attempts": median_or_none([row.get("inference_seconds") for row in rows]),
                 "polygons": median_or_none([row.get("polygon_seconds") for row in rows]),
                 "topology": median_or_none([row.get("seconds") for row in architecture]),
             },
+            "resolution_choices": dict(Counter(str(row["selected_resolution"]) for row in rows
+                                               if row.get("selected_resolution") is not None)),
             "consistent_rate": ratio(sum(row["consistent"] for row in architecture), len(rows))
                                if architecture else None,
             "canonical_n": len(canonical), "canonical_rate": ratio(sum(canonical), len(canonical)),
@@ -330,8 +336,17 @@ def save_topology_overlay(path, image_path, analysis, topology):
     image.save(path)
 
 
-def run(folder, names, reviews, output, artifact_limit, evaluation, *, replay=None, cache=None,
-        recover_wall_strips=False):
+def load_replay(path, digest):
+    analysis = ImageAnalysis.model_validate_json(path.read_bytes())
+    expected = os.environ.get("ARCHIGEN_CV_SHA256", OFFICIAL_SHA256).lower()
+    if (analysis.image_sha256 != digest or analysis.model_revision != REVISION
+            or analysis.checkpoint_sha256 != expected):
+        raise ValueError("Saved analysis provenance does not match the raster/model")
+    return analysis
+
+
+def run(folder, names, reviews, output, artifact_limit, evaluation, *, replay=None, adaptive_replay=None,
+        cache=None, recover_wall_strips=False):
     rows = []
     artifacts = 0
     for index, name in enumerate(names, 1):
@@ -344,7 +359,14 @@ def run(folder, names, reviews, output, artifact_limit, evaluation, *, replay=No
         try:
             data = image_path.read_bytes()
             digest = hashlib.sha256(data).hexdigest()
-            if replay is None:
+            if adaptive_replay is not None:
+                analysis = select_analysis((size, load_replay(cases[name], digest))
+                                           for size, cases in adaptive_replay.items())
+                transform = analysis.transform
+                record.update(selected_resolution=analysis.selected_resolution,
+                              attempted_resolutions=analysis.attempted_resolutions,
+                              inference_seconds=analysis.inference_seconds)
+            elif replay is None:
                 if cache is None:
                     prediction = predict(data)
                 else:
@@ -353,11 +375,7 @@ def run(folder, names, reviews, output, artifact_limit, evaluation, *, replay=No
                 junctions = find_junctions(prediction)
                 transform = prediction.transform
             else:
-                analysis = ImageAnalysis.model_validate_json(replay[name].read_bytes())
-                expected = os.environ.get("ARCHIGEN_CV_SHA256", OFFICIAL_SHA256).lower()
-                if (analysis.image_sha256 != digest or analysis.model_revision != REVISION
-                        or analysis.checkpoint_sha256 != expected):
-                    raise ValueError("Saved analysis provenance does not match the raster/model")
+                analysis = load_replay(replay[name], digest)
                 transform = analysis.transform
             stage = "annotations"
             annotation = read_annotation(image_path.parent, transform, digest)
@@ -380,6 +398,7 @@ def run(folder, names, reviews, output, artifact_limit, evaluation, *, replay=No
                 if analysis is None:
                     analysis = decode(data, prediction, junctions, recover_wall_strips=recover_wall_strips)
                 record["polygon_seconds"] = analysis.postprocess_seconds
+                record["inference_seconds"] = analysis.inference_seconds
                 record["peak_working_set_mib"] = analysis.peak_working_set_mib
                 record["polygons"] = score(analysis, annotation.truth, THRESHOLD)
                 stage = "topology"
@@ -408,6 +427,16 @@ def write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
 
 
+def replay_cases(path, split, names):
+    exported = json.loads((path / "report.json").read_bytes())
+    cases = {r["sample"]: r.get("artifact") for r in exported["records"]}
+    if exported["split"] != split or tuple(cases) != tuple(names):
+        raise ValueError("Replay expects the exact original split and ordered cohort")
+    if any(not case or Path(case).name != case for case in cases.values()):
+        raise ValueError("Replay needs one exported analysis JSON per sample")
+    return exported, {name: path / f"{case}.json" for name, case in cases.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
@@ -419,13 +448,17 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--artifacts", type=int, default=12)
     parser.add_argument("--replay", type=Path, help="Reuse decoded case JSON from an existing report")
+    parser.add_argument("--adaptive-replay", type=Path, nargs=3, metavar=("PX512", "PX640", "PX768"),
+                        help="Apply production selection to three fixed-resolution benchmark reports")
     parser.add_argument("--prediction-cache", type=Path, help="Local cache of raw model tensors")
     parser.add_argument("--recover-wall-strips", action="store_true", help="Test dense wall-mask recovery")
     args = parser.parse_args()
     if (args.limit is not None and args.limit < 1) or args.artifacts < 0 or (args.limit and args.selection):
         parser.error("Invalid limit or artifact count")
-    if args.replay and (args.stage != "architecture" or args.prediction_cache or args.recover_wall_strips):
-        parser.error("--replay requires --stage architecture and uses fixed decoded polygons")
+    if ((args.replay and args.adaptive_replay) or
+            ((args.replay or args.adaptive_replay) and
+             (args.stage != "architecture" or args.prediction_cache or args.recover_wall_strips))):
+        parser.error("Choose one replay mode with --stage architecture and fixed decoded polygons")
 
     try:
         splits = read_splits(args.dataset)
@@ -436,15 +469,16 @@ def main():
             if (selection["split"] != args.split or not names or len(names) != len(set(names))
                     or not set(names) <= set(splits[args.split])):
                 raise ValueError("Explicit selection must contain unique IDs from the requested official split")
-        replay = None
+        replay = adaptive_replay = None
         if args.replay:
-            exported = json.loads((args.replay / "report.json").read_bytes())
-            source_cases = {r["sample"]: r.get("artifact") for r in exported["records"]}
-            if exported["split"] != args.split or tuple(source_cases) != tuple(names):
-                raise ValueError("Replay expects the exact original split and ordered cohort")
-            if any(not case or Path(case).name != case for case in source_cases.values()):
-                raise ValueError("Replay needs one exported analysis JSON per sample")
-            replay = {name: args.replay / f"{case}.json" for name, case in source_cases.items()}
+            exported, replay = replay_cases(args.replay, args.split, names)
+        if args.adaptive_replay:
+            adaptive_replay = {}
+            for size, path in zip(RESOLUTIONS, args.adaptive_replay, strict=True):
+                exported, cases = replay_cases(path, args.split, names)
+                if exported["input_resolution"] != size or exported["prediction_source"] != "model":
+                    raise ValueError(f"Expected model predictions at {size} px")
+                adaptive_replay[size] = cases
         reviews = {}
         if args.reviews:
             entries = json.loads(args.reviews.read_bytes())
@@ -460,22 +494,24 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     write_json(args.output / "sample.json", {"split": args.split, "samples": names})
     import torch
-    if replay is None:
+    if replay is None and adaptive_replay is None:
         _, _, digest, device = load_model()
     else:
         upstream_source()
         digest, device = exported["checkpoint_sha256"], "replay"
     rows = run(args.dataset, names, reviews, args.output, args.artifacts, args.stage,
-               replay=replay, cache=args.prediction_cache, recover_wall_strips=args.recover_wall_strips)
+               replay=replay, adaptive_replay=adaptive_replay, cache=args.prediction_cache,
+               recover_wall_strips=args.recover_wall_strips)
     revision = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     changes = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
     report = {"split": args.split, "stage": args.stage, "official_split_size": len(splits[args.split]),
               "model_revision": REVISION, "checkpoint_sha256": digest, "device": device,
               "archigen_revision": revision or None,
               "archigen_worktree_dirty": bool(changes.stdout.strip()) if changes.returncode == 0 else None,
-              "prediction_source": str(args.replay) if args.replay else "model",
+              "prediction_source": ([str(path) for path in args.adaptive_replay] if args.adaptive_replay else
+                                    str(args.replay) if args.replay else "model"),
               "wall_mask_recovery": args.recover_wall_strips,
-              "input_resolution": int(os.environ.get("ARCHIGEN_CV_RESOLUTION", "512")) if not replay else None,
+              "input_resolution": fixed_resolution() if not (replay or adaptive_replay) else None,
               "torch": str(torch.__version__), "python": platform.python_version(),
               "process_peak_working_set_mib": _peak_memory(),
               "iou_threshold": THRESHOLD, "junction_radius_px": JUNCTION_RADIUS,

@@ -1,7 +1,7 @@
 """Recover a shared orthogonal wall graph from detected pixel geometry."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import product
 from math import hypot
 from statistics import median
@@ -118,22 +118,38 @@ def join_axes(axes):
     snaps = []
     for wall in axes:
         endpoints = []
-        for endpoint in (wall.lo, wall.hi):
-            candidates = [(abs(other.line - endpoint), other.line) for other in axes
+        for near_end, endpoint in enumerate((wall.lo, wall.hi)):
+            candidates = [other for other in axes
                           if other.horizontal != wall.horizontal
                           and other.lo - .75*wall.thickness <= wall.line <= other.hi + .75*wall.thickness
                           and abs(other.line - endpoint) <= .75*other.thickness]
-            endpoints.append(min(candidates)[1] if candidates else endpoint)
+            if not candidates:
+                endpoints.append(endpoint)
+                continue
+            best = min(candidates, key=lambda other: (abs(other.line-endpoint), other.line))
+            # A facade can step in thickness at this junction. When its two
+            # measured bands share a face and arrive from opposite directions,
+            # the connecting partition must reach both centerlines.
+            if abs(best.lo-wall.line) <= .75*wall.thickness:
+                arriving = [other for other in candidates if abs(other.hi-wall.line) <= .75*wall.thickness]
+            elif abs(best.hi-wall.line) <= .75*wall.thickness:
+                arriving = [other for other in candidates if abs(other.lo-wall.line) <= .75*wall.thickness]
+            else:
+                arriving = []
+            shared = [other.line for other in arriving if other is not best and any(
+                abs((other.line + side*other.thickness/2)-(best.line + side*best.thickness/2))
+                <= .15*min(other.thickness, best.thickness) for side in (-1, 1))]
+            endpoints.append((max if near_end else min)(best.line, *shared) if shared else best.line)
         snaps.append(endpoints)
     for wall, (lo, hi) in zip(axes, snaps, strict=True):
         if hi > lo:
             wall.lo, wall.hi = lo, hi
 
 
-def room_fit(shape, label, score, index, axes, shell=None, occupied=(), solid=None, apertures=()):
+def room_fit(shape, label, score, index, axes, shell=None, occupied=(), solid=None, apertures=(), neighbors=()):
     x0, y0, x1, y1 = shape.bounds
     bounds = [x0, y0, x1, y1]
-    choices, observed = [], []
+    choices, observed, partial_faces = [], [], []
     fill = shape.area / shape.envelope.area
     for side, (horizontal, near) in enumerate(((False, True), (True, True), (False, False), (True, False))):
         lo, hi = (y0, y1) if not horizontal else (x0, x1)
@@ -144,11 +160,11 @@ def room_fit(shape, label, score, index, axes, shell=None, occupied=(), solid=No
             if wall.horizontal != horizontal or b <= a:
                 continue
             face = wall.line + wall.thickness * (.5 if near else -.5)
-            if b-a >= .30*(hi-lo):
+            if b-a >= .20*(hi-lo):
                 structural_edges.append(face)
             if abs(face - bounds[side]) <= max(2.5, 1.55 * wall.thickness):
                 faces.setdefault(face, []).append((a, b))
-        candidates = []
+        candidates, partial = [], []
         for face, spans in faces.items():
             covered, end = 0.0, lo
             for a, b in sorted(spans):
@@ -156,7 +172,10 @@ def room_fit(shape, label, score, index, axes, shell=None, occupied=(), solid=No
                 end = max(end, b)
             if covered >= .40 * (hi - lo):
                 candidates.append((abs(face - bounds[side]), -covered, face))
+            elif covered >= .17 * (hi - lo):
+                partial.append((abs(face - bounds[side]), -covered, face))
         choices.append([face for _, _, face in sorted(candidates)[:3]])
+        partial_faces.append([face for _, _, face in sorted(partial)[:2]])
         # Open transitions and shallow alcoves can lie along a real contour
         # edge inside the bounding box, e.g. where a hall meets a living area.
         edges = {}
@@ -169,14 +188,10 @@ def room_fit(shape, label, score, index, axes, shell=None, occupied=(), solid=No
                     edges[a[across]] = edges.get(a[across], 0.) + abs(a[along]-b[along])
         observed.append([edge for edge, length in sorted(edges.items(), key=lambda e: -e[1])
                          if (fill >= .86 and length >= .38*(hi-lo))
-                         or (length >= .30*(hi-lo)
+                         or (length >= .20*(hi-lo)
                              and any(abs(edge-face) < 1e-5 for face in structural_edges))][:3])
     # An open-plan zone can have a segmentation boundary without a wall.
     # Retain that observed edge only with corroboration in both orientations.
-    soft_edges = [i for i, candidates in enumerate(choices) if not candidates]
-    can_use_observed = bool(choices[0] or choices[2]) and bool(choices[1] or choices[3]) and any(observed)
-    if soft_edges and not can_use_observed:
-        return None
     evidence = shape if solid is None else shape.difference(solid)
     if evidence.is_empty:
         return None
@@ -191,7 +206,34 @@ def room_fit(shape, label, score, index, axes, shell=None, occupied=(), solid=No
                 min(near, far), lo, max(near, far), hi)
             if shape.intersection(probe).area >= .64 * probe.area:
                 supported.append((wall, lo, hi))
+                side_index = (1 if wall.horizontal else 0) if side > 0 else (3 if wall.horizontal else 2)
+                face = wall.line + side * wall.thickness/2
+                if abs(face-bounds[side_index]) <= 1.55*wall.thickness and face not in choices[side_index]:
+                    choices[side_index].append(face)
                 break
+
+    soft_edges = [i for i, candidates in enumerate(choices) if not candidates]
+    anchored = bool(choices[0] or choices[2]) and bool(choices[1] or choices[3])
+    if not anchored and score >= .50 and fill >= .90 and len(soft_edges) == 2:
+        # A pass-through zone can have two structural sides and two open ends.
+        # Require an observed adjacent floor contour at both ends of the zone.
+        parallel_ends = soft_edges in ([0, 2], [1, 3])
+        if parallel_ends:
+            linked = []
+            for side in soft_edges:
+                across = side % 2
+                along = 1-across
+                start, end = bounds[along], bounds[along+2]
+                edge = bounds[side]
+                line = LineString([(start, edge), (end, edge)] if across == 1 else [(edge, start), (edge, end)])
+                direction = -1 if side < 2 else 1
+                tolerance = min(3., .02*(end-start))
+                linked.append(any((region.bounds[across if direction < 0 else across+2] - edge)*direction > tolerance
+                                  and line.intersection(region.boundary.buffer(tolerance)).length >= .50*line.length
+                                  for region in neighbors))
+            anchored = all(linked)
+    if soft_edges and not (anchored and (any(observed) or (score >= .50 and fill >= .86 and any(partial_faces)))):
+        return None
 
     def fit(options):
         best = None
@@ -230,8 +272,28 @@ def room_fit(shape, label, score, index, axes, shell=None, occupied=(), solid=No
         return best, best_value, best_contacts
 
     best, value, contacts = fit([faces or [bounds[i]] for i, faces in enumerate(choices)])
-    if (best is not None and not supported) or not can_use_observed:
+    if not anchored or (best is not None and not supported):
         return best
+    if best is None and fill >= .86 and score >= .50:
+        # A nearly coincident neighboring floor edge can constrain a soft seam.
+        # Keep the cut local to the detected bounds and require substantial shared span.
+        for side, (axis, other_side) in enumerate(((0, 2), (1, 3), (0, 0), (1, 1))):
+            across = 1-axis
+            span = bounds[across+2]-bounds[across]
+            tolerance = .14*(bounds[axis+2]-bounds[axis])
+            observed[side].extend(partial_faces[side])
+            for neighbor in occupied:
+                nearby = neighbor.bounds
+                edge = nearby[other_side]
+                overlap = min(bounds[across+2], nearby[across+2])-max(bounds[across], nearby[across])
+                seam_tolerance = min(2.5, .02*span)
+                edge_lo, edge_hi = max(bounds[across], nearby[across]), min(bounds[across+2], nearby[across+2])
+                edge_segment = LineString(((edge, edge_lo), (edge, edge_hi)) if axis == 0 else
+                                          ((edge_lo, edge), (edge_hi, edge))) if overlap > 0 else None
+                observed_seam = (edge_segment is not None and
+                                 edge_segment.intersection(shape.boundary.buffer(seam_tolerance)).length >= .65*overlap)
+                if overlap >= .15*span and (abs(edge-bounds[side]) <= tolerance or observed_seam):
+                    observed[side].append(edge)
     for side, faces in enumerate(choices):
         choices[side] = list(dict.fromkeys([*faces, *observed[side]]))
     alternate, alternate_value, alternate_contacts = fit(choices)
@@ -280,7 +342,7 @@ def separate_rooms(detections, cells, solid):
         yield item, shape
 
 
-def wall_parts(axes, shell, outside, rooms, bays):
+def wall_parts(axes, shell, outside, rooms, bays, railings=()):
     if shell.is_empty or shell.geom_type != "Polygon":
         return axes, 0
     exterior_ring = list(shell.exterior.coords)
@@ -307,13 +369,27 @@ def wall_parts(axes, shell, outside, rooms, bays):
         for lo, hi, inside in spans:
             segment = LineString([wall.point(lo), wall.point(hi)])
             band = segment.buffer(wall.thickness / 2, cap_style=2)
-            outdoor = (outdoor_support is not None and not segment.intersection(shell).length
-                       and segment.intersection(outdoor_support).length >= .85 * segment.length
-                       and not any(band.intersects(shape) for _, shape in bays)
-                       and not any(band.intersection(shape).area > .10 * band.area for _, shape in rooms))
+            outdoor = False
+            if not segment.intersection(shell).length:
+                meets_facade = segment.intersects(shell.boundary)
+                coverage = (segment.intersection(outdoor_support).length / segment.length
+                            if outdoor_support is not None else 0.)
+                enclosure_free = not any(band.intersects(shape) for _, shape in bays) and not any(
+                    band.intersection(shape).area > .10 * band.area for _, shape in rooms)
+                opposite_rail = False
+                if meets_facade and enclosure_free and coverage < .35:
+                    for rail in railings:
+                        ra, rb, near, far = wall.span(rail.bounds)
+                        if (min(hi, rb)-max(lo, ra) >= .70*(hi-lo) and far-near <= 2*wall.thickness
+                                and wall.thickness < min(abs(wall.line-near), abs(wall.line-far))
+                                <= 4*(hi-lo) and rail.distance(shell.boundary) <= 2*wall.thickness):
+                            opposite_rail = True
+                            break
+                outdoor = enclosure_free and (coverage >= .85 or
+                                                (meets_facade and (coverage >= .35 or opposite_rail)))
             if outdoor:
                 accessory_n += 1
-            elif (not any(inside) and hi-lo <= 2.0*wall.thickness
+            elif (not any(inside) and hi-lo <= 2.5*wall.thickness
                   and (lo == wall.lo or hi == wall.hi)
                   and any(any(other_inside) and (start == hi or stop == lo)
                           for start, stop, other_inside in spans)
@@ -388,18 +464,136 @@ def attached_opening(ranked, walls, rooms):
     return matches[0] if len(matches) == 1 else None
 
 
+def align_open_zone_seams(rooms, evidence_by_id, axes, ranks):
+    """Move a virtual seam off a facade aperture, preserving the floor union."""
+    for ranked in ranks:
+        if len(ranked) != 1 or attached_opening(ranked, axes, rooms) is not None:
+            continue
+        _, index, lo, hi = ranked[0]
+        wall = axes[index]
+        if not wall.exterior:
+            continue
+        touching = [(j, *span) for j, room in enumerate(rooms)
+                    if (span := contact_axes(wall, room)) is not None and min(hi, span[1]) > max(lo, span[0])]
+        if len(touching) != 2:
+            continue
+        (i, start, seam), (j, right_start, end) = sorted(touching, key=lambda part: part[1])
+        if not (start <= lo < seam == right_start < hi <= end):
+            continue
+        first, second = rooms[i], rooms[j]
+        first_span, second_span = wall.span(first.bounds), wall.span(second.bounds)
+        if first_span[2:] != second_span[2:]:
+            continue
+        across_start, across_end = first_span[2:]
+        if any(w.horizontal != wall.horizontal and min(w.hi, across_end) > max(w.lo, across_start)
+               and lo-w.thickness/2 < w.line < hi+w.thickness/2 for w in axes):
+            continue
+        along = 0 if wall.horizontal else 1
+        previously_attached = [(r, attached_opening(r, axes, rooms)) for r in ranks if r]
+        for target in sorted((lo, hi), key=lambda value: abs(value-seam)):
+            left, right = list(first.bounds), list(second.bounds)
+            left[along+2] = right[along] = target
+            trial = list(rooms)
+            acceptable = True
+            for position, bounds in ((i, left), (j, right)):
+                source = evidence_by_id[rooms[position].id]
+                rectangle = box(*bounds)
+                overlap = source.intersection(rectangle).area
+                lost, added = 1-overlap/source.area, 1-overlap/rectangle.area
+                iou = overlap/(source.area + rectangle.area-overlap)
+                if iou < .72 or max(lost, added) > .22:
+                    acceptable = False
+                    break
+                trial[position] = replace(rooms[position], bounds=tuple(bounds), iou=iou,
+                                          lost_fraction=lost, added_fraction=added)
+            if (acceptable and attached_opening(ranked, axes, trial) is not None
+                    and all(previous is None or attached_opening(r, axes, trial) == previous
+                            for r, previous in previously_attached)):
+                rooms[:] = trial
+                break
+
+
+def append_bay(bays, bay, thickness):
+    """Unshare a rounding-overlapped jamb for two otherwise distinct windows."""
+    overlaps = [other for other in bays if other.wall == bay.wall
+                and min(other.offset+other.width, bay.offset+bay.width) > max(other.offset, bay.offset) + 1e-5]
+    if overlaps:
+        if len(overlaps) != 1:
+            return False
+        other = overlaps[0]
+        first, second = sorted((other, bay), key=lambda b: b.offset)
+        overlap = first.offset + first.width - second.offset
+        end = second.offset + second.width
+        if (first.kind != "window" or second.kind != "window" or first.rooms != second.rooms
+                or not first.offset < second.offset < first.offset+first.width < end
+                or overlap > min(.15*thickness, .08*min(first.width, second.width))):
+            return False
+        boundary = second.offset + overlap/2
+        first.width = boundary - first.offset
+        second.offset, second.width = boundary, end-boundary
+    bays.append(bay)
+    return True
+
+
+def fit_rooms(regions, axes, shell, solid, apertures, ranks):
+    rooms, occupied, sources, issues = [], [], {}, []
+    regions = list(regions)
+
+    def fit(source, blocked):
+        number, detection, contour = source
+        neighbors = [shape for _, shape in regions if shape is not contour]
+        return room_fit(contour, detection.label, detection.score, number,
+                        axes, shell, blocked, solid, apertures, neighbors)
+
+    for index, (item, shape) in enumerate(regions, 1):
+        source = (index, item, shape)
+        room = fit(source, occupied)
+        if room is None:
+            unconstrained = fit(source, ()) if occupied else None
+            if unconstrained is not None:
+                # Resolve a pair of competing fits without discarding an already
+                # accepted room or moving any previously attached aperture.
+                overlaps = [i for i, current in enumerate(occupied)
+                            if current.intersection(box(*unconstrained.bounds)).area > 1e-5]
+                if len(overlaps) == 1:
+                    i = overlaps[0]
+                    others = occupied[:i] + occupied[i+1:]
+                    proposal = fit(source, others)
+                    if proposal is not None:
+                        revised = fit(sources[rooms[i].id], [*others, box(*proposal.bounds)])
+                        if revised is not None:
+                            trial = [*rooms[:i], revised, *rooms[i+1:], proposal]
+                            old = [attached_opening(ranked, axes, rooms) for ranked in ranks]
+                            if all(previous is None or attached_opening(ranked, axes, trial) == previous
+                                   for ranked, previous in zip(ranks, old, strict=True)):
+                                rooms[i], occupied[i] = revised, box(*revised.bounds)
+                                room = proposal
+                if room is None:
+                    issues.append(("overlapping_rooms", f"Pièce {index} en conflit avec une autre pièce."))
+            else:
+                issues.append(("irregular_room", f"Pièce {index} : rectangle et contours détectés incompatibles."))
+        if room is not None:
+            rooms.append(room)
+            occupied.append(box(*room.bounds))
+            sources[room.id] = source
+    evidence = {key: shape.difference(solid) for key, (_, _, shape) in sources.items()}
+    return rooms, evidence, issues
+
+
 def reconstruct(analysis: ImageAnalysis) -> Topology:
     diagnostics = list(analysis.diagnostics)
 
     def issue(code, message):
         diagnostics.append(Diagnostic(code=code, message=message))
 
-    detected_rooms, detected_bays, outdoor_shapes, axes = [], [], [], []
+    detected_rooms, detected_bays, outdoor_shapes, railings, axes = [], [], [], [], []
     for item in analysis.detections:
         if item.kind in ("outside", "railing"):
             outside = polygon(item)
             if outside.is_valid and item.score >= .50:
                 outdoor_shapes.append(outside)
+                if item.kind == "railing":
+                    railings.append(outside)
             continue
         shape = polygon(item)
         if not shape.is_valid or shape.area <= 0:
@@ -430,7 +624,7 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
         issue("unsupported_envelope", "Enveloppe unique fermée non vérifiée. Vérifiez les murs ou isolez un seul niveau.")
 
     outside = unary_union(outdoor_shapes) if outdoor_shapes else None
-    axes, accessory_n = wall_parts(axes, shell, outside, detected_rooms, detected_bays)
+    axes, accessory_n = wall_parts(axes, shell, outside, detected_rooms, detected_bays, railings)
     if accessory_n:
         diagnostics.append(Diagnostic(code="outdoor_wall_fragment", severity="warning",
                                       message=f"{accessory_n} segment(s) extérieur(s) hors du bâtiment."))
@@ -441,18 +635,11 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
                  if ranked and (len(ranked) == 1 or ranked[1][0] - ranked[0][0] >= .23)
                  for _, index, lo, hi in ranked[:1]]
 
-    rooms, occupied = [], []
-    for index, (item, shape) in enumerate(room_regions, 1):
-        fit = room_fit(shape, item.label, item.score, index, axes, shell, occupied, solid, apertures)
-        if fit is None:
-            unconstrained = occupied and room_fit(shape, item.label, item.score, index, axes, shell, solid=solid)
-            if unconstrained:
-                issue("overlapping_rooms", f"Pièce {index} en conflit avec une autre pièce.")
-            else:
-                issue("irregular_room", f"Pièce {index} : rectangle et contours détectés incompatibles.")
-        else:
-            rooms.append(fit)
-            occupied.append(box(*fit.bounds))
+    rooms, evidence_by_id, room_issues = fit_rooms(room_regions, axes, shell, solid, apertures, aperture_ranks)
+    for code, message in room_issues:
+        issue(code, message)
+
+    align_open_zone_seams(rooms, evidence_by_id, axes, aperture_ranks)
 
     for wall in axes:
         wall.rooms = [room.id for room in rooms if contact_axes(wall, room) is not None]
@@ -475,10 +662,8 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
         index, lo, hi, refs = association
         wall = axes[index]
         offset, width = lo - wall.lo, hi - lo
-        if any(b.wall == index and min(b.offset+b.width, offset+width) > max(b.offset, offset) + 1e-5 for b in bays):
+        if not append_bay(bays, Bay(item.kind, index, offset, width, refs), wall.thickness):
             issue("overlapping_openings", "Deux baies détectées se recouvrent sur un mur.")
-            continue
-        bays.append(Bay(item.kind, index, offset, width, refs))
     if not any(b.kind == "door" and axes[b.wall].exterior for b in bays):
         issue("no_entrance", "Aucune porte d'entrée identifiable sur les façades détectées.")
     return Topology(axes, rooms, bays, diagnostics)

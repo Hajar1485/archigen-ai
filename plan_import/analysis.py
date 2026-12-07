@@ -68,3 +68,5 @@ class ImageAnalysis(Record):
     inference_seconds: float = Field(ge=0)
     postprocess_seconds: float = Field(ge=0)
     peak_working_set_mib: float | None = Field(default=None, ge=0)
+    selected_resolution: int | None = Field(default=None, gt=0)
+    attempted_resolutions: list[int] = Field(default_factory=list, max_length=3)

@@ -7,10 +7,10 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 
 from .analysis import RasterTransform
-from .inference import Prediction, REVISION, SPLIT, predict
+from .inference import Prediction, REVISION, SPLIT, fixed_resolution, predict
 
 
-def cached_predict(folder, image, checkpoint, device):
+def cached_predict(folder, image, checkpoint, device, resolution=None):
     import torch
 
     config = {
@@ -20,7 +20,7 @@ def cached_predict(folder, image, checkpoint, device):
         "revision": REVISION,
         "device": device,
         "torch": str(torch.__version__),
-        "resolution": int(os.environ.get("ARCHIGEN_CV_RESOLUTION", "512")),
+        "resolution": resolution if resolution is not None else fixed_resolution(),
     }
     key = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     folder.mkdir(parents=True, exist_ok=True)
@@ -37,7 +37,7 @@ def cached_predict(folder, image, checkpoint, device):
                     raise ValueError("Prediction cache tensor dimensions mismatch")
             return Prediction(transform, checkpoint, *tensors, metadata["seconds"]), True
 
-    prediction = predict(image)
+    prediction = predict(image, config["resolution"])
     metadata = json.dumps({"config": config, "transform": prediction.transform.model_dump(),
                            "seconds": prediction.seconds})
     with NamedTemporaryFile(dir=folder, suffix=".npz", delete=False) as f:

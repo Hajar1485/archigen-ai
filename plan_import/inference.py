@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from .analysis import OFFICIAL_SHA256, Detection, Diagnostic, ImageAnalysis, Junction, RasterTransform
-from .preprocess import InvalidImage, prepare
+from .preprocess import InvalidImage, UnsupportedResolution, prepare
 
 if TYPE_CHECKING:
     import numpy as np
@@ -120,11 +120,16 @@ class Prediction:
     seconds: float
 
 
-def predict(image: bytes) -> Prediction:
+def fixed_resolution():
+    value = os.environ.get("ARCHIGEN_CV_RESOLUTION", "512")
+    return 512 if value == "auto" else int(value)
+
+
+def predict(image: bytes, resolution: int | None = None) -> Prediction:
     """Run the same preprocessing and model as the importer, before polygon extraction."""
     import torch
 
-    longest = int(os.environ.get("ARCHIGEN_CV_RESOLUTION", "512"))
+    longest = resolution if resolution is not None else fixed_resolution()
     pixels, transform = prepare(image, longest)
     model, decoder, digest, device = load_model()
     start = perf_counter()
@@ -154,12 +159,32 @@ def find_junctions(prediction: Prediction) -> list[Junction]:
 
 
 def analyze(image: bytes) -> ImageAnalysis:
-    return decode(image, predict(image))
+    configuration = os.environ.get("ARCHIGEN_CV_RESOLUTION", "auto")
+    if configuration != "auto":
+        resolution = int(configuration)
+        result = decode(image, predict(image, resolution))
+        return result.model_copy(update={"selected_resolution": resolution, "attempted_resolutions": [resolution]})
+    from .selection import RESOLUTIONS, select_analysis
+
+    def candidates():
+        available = False
+        for resolution in RESOLUTIONS:
+            try:
+                result = decode(image, predict(image, resolution))
+            except UnsupportedResolution:
+                continue
+            available = True
+            yield resolution, result
+        if not available:
+            raise UnsupportedResolution("Proportions d'image incompatibles avec l'analyse du plan.")
+
+    return select_analysis(candidates())
 
 
 def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | None = None,
            *, recover_wall_strips: bool = False) -> ImageAnalysis:
     import numpy as np
+    from shapely import make_valid
     from shapely.geometry import Polygon, box
     from skimage.draw import polygon as rasterize
 
@@ -169,20 +194,43 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
     start = perf_counter()
     junctions = find_junctions(prediction) if junctions is None else junctions
     polygons, types, rooms, room_types = decoder.get_polygons(
-        (heatmaps, regions.copy(), icons), 0.20, [1, 2])
+        (heatmaps.copy(), regions.copy(), icons), 0.20, [1, 2])
     candidates = []
     seen_apertures = set()
     diagnostics = []
     domain = box(0, 0, transform.width, transform.height)
 
-    def append(kind, label, points, holes, probabilities):
+    def append(kind, label, points, holes, probabilities, icon_class=None):
         coords = np.asarray(points)
         rr, cc = rasterize(coords[:, 1], coords[:, 0], probabilities.shape)
         score = float(probabilities[rr, cc].mean()) if len(rr) else 0.0
         poly = Polygon(_ring(points, transform), [_ring(ring, transform) for ring in holes])
         if not poly.is_valid:
+            if kind in ("wall", "door", "window") and make_valid(poly).geom_type in (
+                "LineString", "MultiLineString", "Point", "MultiPoint"
+            ):
+                code = "degenerate_wall" if kind == "wall" else "degenerate_aperture"
+                diagnostics.append(Diagnostic(code=code, severity="warning",
+                                              message=f"Un tracé {kind} sans surface a été écarté."))
+                return
             diagnostics.append(Diagnostic(code="invalid_polygon", message=f"Polygone {kind} invalide à vérifier."))
             return
+        # A door swing often leaves floor pixels across the threshold. Use a
+        # lower rejection ceiling for doors than for a continuous glazing strip.
+        if icon_class is not None and score < (.05 if kind == "door" else .22):
+            axis = cc if np.ptp(coords[:, 0]) >= np.ptp(coords[:, 1]) else rr
+            winner = icons[:, rr, cc].argmax(axis=0) == icon_class
+            coverage = len(np.unique(axis[winner])) / max(1, len(np.unique(axis)))
+            if coverage < .50:
+                diagnostics.append(Diagnostic(code="unsupported_aperture", severity="warning",
+                                              message=f"Un tracé {kind} sans soutien continu a été écarté."))
+                return
+        if kind == "room" and len(rr) and min(np.ptp(coords[:, 0]), np.ptp(coords[:, 1])) <= 2:
+            structural = np.isin(regions[:, rr, cc].argmax(axis=0), (2, 8))
+            if score < .15 and structural.mean() >= .90:
+                diagnostics.append(Diagnostic(code="room_wall_sliver", severity="warning",
+                                              message="Une bande de segmentation située dans un mur a été écartée."))
+                return
         clipped = poly.intersection(domain)
         if clipped.geom_type == "Polygon" and clipped.area > 0:
             if kind in ("door", "window"):
@@ -204,7 +252,7 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
             append(kind, kind, points, [], regions[cls])
         elif metadata["type"] == "icon" and cls in (1, 2):
             kind = "window" if cls == 1 else "door"
-            append(kind, kind, points, [], icons[cls])
+            append(kind, kind, points, [], icons[cls], icon_class=cls)
 
     def polygon_parts(geometry):
         if geometry.geom_type == "Polygon" and not geometry.is_empty:
@@ -221,6 +269,12 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
             append("outside" if cls == 1 else "room", ROOMS[cls], list(part.exterior.coords),
                    [list(ring.coords) for ring in part.interiors], regions[cls])
 
+    from .wall_recovery import trim_wall_projections
+
+    candidates, trimmed = trim_wall_projections(prediction, candidates)
+    if trimmed:
+        diagnostics.append(Diagnostic(code="wall_band_projection", severity="warning",
+                                      message=f"{trimmed} surépaisseur(s) de mur sans soutien dense écartée(s)."))
     if recover_wall_strips:
         from .wall_recovery import recover_walls
 

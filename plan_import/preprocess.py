@@ -11,6 +11,10 @@ class InvalidImage(ValueError):
     pass
 
 
+class UnsupportedResolution(InvalidImage):
+    """The raster is valid but its short side is too small at this resolution."""
+
+
 def prepare(image: bytes, longest: int = 512):
     from PIL import Image, ImageOps, UnidentifiedImageError
     import numpy as np
@@ -34,7 +38,7 @@ def prepare(image: bytes, longest: int = 512):
     scale = longest / max(width, height)
     resized_width, resized_height = max(1, round(width * scale)), max(1, round(height * scale))
     if min(resized_width, resized_height) < 32:
-        raise InvalidImage("Proportions d'image incompatibles avec l'analyse du plan.")
+        raise UnsupportedResolution("Proportions d'image incompatibles avec l'analyse du plan.")
     rgb = Image.new("RGB", oriented.size, "white")
     rgb.paste(oriented, mask=oriented.getchannel("A"))
     # The network downsamples repeatedly. Use minimal padding to multiples of 32.

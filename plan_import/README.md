@@ -37,9 +37,12 @@ poids reste à confirmer avant toute redistribution. [Code officiel](https://git
 Le worker cherche les chemins ci-dessus par défaut. `ARCHIGEN_CV_PYTHON`,
 `ARCHIGEN_CV_SOURCE` et `ARCHIGEN_CV_WEIGHTS` permettent une installation
 ailleurs. `ARCHIGEN_CV_SHA256` permet d'épingler explicitement un autre
-fichier vérifié. `ARCHIGEN_CV_DEVICE` vaut `cpu` par défaut. La résolution
-maximale par côté vaut 512. `ARCHIGEN_CV_RESOLUTION` accepte 128 à 768 pour
-des essais reproductibles.
+fichier vérifié. `ARCHIGEN_CV_DEVICE` vaut `cpu` par défaut. La valeur par
+défaut `ARCHIGEN_CV_RESOLUTION=auto` essaie 512, 640 puis 768 px, avec arrêt
+anticipé lorsqu'une topologie cohérente est suffisamment étayée. La sélection
+utilise les murs, la couverture des pièces, l'attachement des baies et les
+confiances du modèle. L'analyse indique sa résolution et les passes tentées.
+Une valeur entière de 128 à 768 fixe une seule résolution pour un essai.
 
 ## Démonstration et vérification
 
@@ -149,6 +152,9 @@ Le banc s'exécute aussi avec les dépendances de
 d'échantillons. `--reviews` prend le manifeste de revue. L'appariement de baies
 aux murs est évalué sur les associations attestées dans le SVG. Les sorties
 comprennent les dénominateurs, le rapport par plan et des fichiers de diagnostic.
+`--adaptive-replay RAPPORT_512 RAPPORT_640 RAPPORT_768 --stage architecture`
+réutilise les polygones de trois rapports à cohorte identique. La sélection
+est déjà terminée lorsque le banc lit les SVG pour calculer les scores.
 
 Pour une seule image, la CLI produit les résultats pixel hors ligne.
 

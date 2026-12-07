@@ -3,14 +3,15 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from plan_import.analysis import Detection, Junction, RasterTransform
+from plan_import.analysis import Detection, ImageAnalysis, Junction, RasterTransform
 from plan_import import inference
 from plan_import.inference import Prediction
+from plan_import import selection
 from plan_import.topology import (
-    Axis, RoomFit, attached_opening, clear_cells, merge_axes, opening_candidates,
-    room_fit, separate_rooms, wall_parts,
+    Axis, Bay, RoomFit, align_open_zone_seams, append_bay, attached_opening,
+    clear_cells, join_axes, merge_axes, opening_candidates, polygon, room_fit, separate_rooms, wall_parts,
 )
-from plan_import.wall_recovery import recover_walls
+from plan_import.wall_recovery import recover_walls, trim_wall_projections
 from shapely.geometry import box
 
 
@@ -105,3 +106,100 @@ def test_decoder_collapses_exact_aperture_duplicates_only(monkeypatch):
                             np.ones((11, 60, 60)), 0.)
     decoded = inference.decode(b"floor plan", prediction, [])
     assert [candidate.kind for candidate in decoded.detections] == ["door", "door", "window"]
+
+
+def test_weak_aperture_without_dense_span_support_is_reported_not_exported(monkeypatch):
+    pytest.importorskip("skimage.draw")
+    transform = RasterTransform(width=80, height=60, resized_width=80, resized_height=60,
+                                pad_left=0, pad_top=0, input_width=80, input_height=60)
+    point_set = np.array([(10, 20), (70, 20), (70, 28), (10, 28)])
+    line = np.array([(7, 6), (10, 6), (10, 6), (7, 6)])
+    decoder = SimpleNamespace(get_polygons=lambda *args: ([point_set, line],
+        [{"class": 1, "type": "icon"}, {"class": 2, "type": "wall"}], [], []))
+    monkeypatch.setattr(inference, "load_model", lambda: (None, decoder, None, None))
+    icons = np.zeros((11, 60, 80))
+    icons[0] = .9
+    icons[1, 20:29, 10:16] = .99
+    prediction = Prediction(transform, "0" * 64, np.empty(0), np.zeros((12, 60, 80)), icons, 0.)
+    result = inference.decode(b"floor plan", prediction, [])
+    assert not result.detections
+    assert {d.code for d in result.diagnostics if d.severity == "warning"} == {
+        "degenerate_wall", "unsupported_aperture",
+    }
+
+
+def test_shared_open_zone_can_move_off_a_facade_door_without_changing_the_union():
+    facade = Axis(True, 0, 0, 200, 10, exterior=True)
+    west = RoomFit("west", "kitchen", (0, 5, 85, 100), 1, 0, 0)
+    east = RoomFit("east", "living", (85, 5, 200, 100), 1, 0, 0)
+    rooms = [west, east]
+    bounds = {r.id: box(*r.bounds) for r in rooms}
+    opening = [(0., 0, 70, 105)]
+    align_open_zone_seams(rooms, bounds, [facade], [opening])
+    assert attached_opening(opening, [facade], rooms) == (0, 70, 105, ["east"])
+    assert box(*rooms[0].bounds).union(box(*rooms[1].bounds)).equals(box(0, 5, 200, 100))
+    rooms = [west, east]
+    align_open_zone_seams(rooms, bounds, [facade, Axis(False, 85, 0, 100, 5)], [opening])
+    assert rooms == [west, east]
+
+
+def test_window_jamb_rounding_preserves_span_and_rejects_ambiguous_overlap():
+    bays = [Bay("window", 0, 10, 25, ["room"])]
+    assert append_bay(bays, Bay("window", 0, 34, 20, ["room"]), 10)
+    assert bays[0].offset + bays[0].width == bays[1].offset == 34.5
+    assert bays[1].offset + bays[1].width == 54
+    assert not append_bay(bays, Bay("door", 0, 48, 10, ["room"]), 10)
+
+
+def test_resolution_selector_rejects_better_looking_invalid_geometry_and_stops_early(monkeypatch):
+    transform = RasterTransform(width=80, height=60, resized_width=80, resized_height=60,
+                                pad_left=0, pad_top=0, input_width=80, input_height=60)
+    frame = ImageAnalysis(image_sha256="0"*64, model_revision="fixture", checkpoint_sha256="0"*64,
+                          transform=transform, detections=[], junctions=[], inference_seconds=2,
+                          postprocess_seconds=.1)
+    results = iter([selection.CandidateQuality(1, 1, 1, 1, 1),
+                    selection.CandidateQuality(0, .95, .91, 1, .77)])
+    monkeypatch.setattr(selection, "quality", lambda _: next(results))
+
+    def candidates():
+        yield 512, frame
+        yield 640, frame
+        pytest.fail("consumed the expensive candidate after a strong result")
+
+    chosen = selection.select_analysis(candidates())
+    assert chosen.selected_resolution == 640
+    assert chosen.attempted_resolutions == [512, 640]
+    assert chosen.inference_seconds == 4
+
+
+def test_partition_reaches_both_sides_of_a_measured_wall_step():
+    upper = Axis(False, 10, 0, 40, 10)
+    lower = Axis(False, 15, 40, 100, 20)
+    partition = Axis(True, 40, 15, 90, 7)
+    join_axes([upper, lower, partition])
+    assert partition.lo == 10
+    assert upper.hi == lower.lo == 40
+
+
+def test_open_ends_need_both_neighboring_contours():
+    axes = [Axis(False, 0, 0, 100, 10), Axis(False, 50, 0, 100, 10)]
+    shape = box(5, 25, 45, 75)
+    north = box(5, 0, 45, 25)
+    south = box(5, 75, 45, 100)
+    assert room_fit(shape, "entry", .9, 1, axes, neighbors=(north,)) is None
+    assert room_fit(shape, "entry", .9, 1, axes, neighbors=(north, south)).bounds == shape.bounds
+
+
+def test_short_thick_projection_requires_dense_wall_and_two_matching_neighbors():
+    t = RasterTransform(width=120, height=100, resized_width=120, resized_height=100,
+                        pad_left=0, pad_top=0, input_width=120, input_height=100)
+    candidates = [Detection(kind="wall", label="wall", score=.8, points=list(s.exterior.coords)[:-1])
+                  for s in (box(0, 45, 42, 55), box(40, 38, 80, 62), box(78, 45, 120, 55))]
+    regions = np.zeros((12, 100, 120))
+    regions[2, 45:55, :] = .9
+    prediction = Prediction(t, "0"*64, np.empty(0), regions, np.zeros((11, 100, 120)), 0.)
+    refined, n = trim_wall_projections(prediction, candidates)
+    assert n == 1 and polygon(refined[1]).bounds == (40, 45, 80, 55)
+    assert trim_wall_projections(prediction, candidates[:2])[1] == 0
+    regions[2, 38:62, 40:80] = .9
+    assert trim_wall_projections(prediction, candidates)[1] == 0
