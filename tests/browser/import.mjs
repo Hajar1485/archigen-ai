@@ -59,6 +59,33 @@ async function checkImport() {
   }
   await page.uncheck("#img-fit");
   await page.check("#img-detections");
+  if (process.env.ARCHIGEN_REVIEW_CHECK === "1") {
+    await page.click("#img-open-review");
+    const bay = preview.review.geometry.openings[0];
+    const [a,b] = bay.points;
+    const along = a[0] === b[0] ? 1 : 0, across = 1-along;
+    const parentIndex = preview.review.geometry.walls.findIndex(([s,e]) =>
+      s[across] === a[across] && e[across] === b[across] && s[along] <= a[along] && e[along] >= b[along]);
+    assert.ok(parentIndex >= 0);
+    await page.selectOption("#img-target", bay.kind);
+    await page.selectOption("#img-parent", String(parentIndex));
+    await page.click("#img-draw");
+    await overlay.scrollIntoViewIfNeeded();
+    for (const p of [a,b]) {
+      const coords = await overlay.evaluate((el,[x,y]) => new DOMPoint(x,y).matrixTransform(el.getScreenCTM()).toJSON(),p);
+      await page.mouse.click(coords.x, coords.y);
+    }
+    // Deliberate duplicate must produce feedback without changing the displayed plan.
+    const pending = page.waitForResponse(res => res.url().endsWith("/api/plan/import"));
+    await page.click("#img-check");
+    const checked = await (await pending).json();
+    assert.ok(checked.analysis.diagnostics.some(d => d.code === "overlapping_openings"));
+    assert.ok(checked.review.edits.length === 1 && !checked.plan);
+    assert.equal(await page.inputValue("#plan-json"), original);
+    assert.equal(await page.locator("#img-export").isVisible(), false);
+    await page.click("#img-undo");
+    assert.equal(await page.locator("#img-undo").isDisabled(), true);
+  }
   const editsFile = process.env.ARCHIGEN_IMPORT_EDITS;
   if (editsFile) {
     assert.equal(preview.review.state, "correction_required");
@@ -119,6 +146,10 @@ async function checkImport() {
     : output + "/../cv-browser-plan.json";
   await writeFile(planPath, JSON.stringify(result.plan, null, 2));
   const validJson = await page.locator("#plan-json").inputValue();
+  const downloadPromise = page.waitForEvent("download");
+  await page.click("#img-export");
+  const download = await downloadPromise;
+  assert.deepEqual(JSON.parse(await readFile(await download.path(), "utf8")), result.plan);
   const validSvg = await page.locator("#plan-view").innerHTML();
   await page.locator("#img-file").setInputFiles({
     name: "corrompu.png", mimeType: "image/png", buffer: Buffer.from("not a PNG")

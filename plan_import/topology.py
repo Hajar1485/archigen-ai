@@ -63,6 +63,7 @@ class Topology:
 
         return {"rooms": [r.bounds for r in self.rooms],
                 "walls": [span(w, w.lo, w.hi) for w in self.walls],
+                "wall_widths": [w.thickness for w in self.walls],
                 "openings": [{"kind": b.kind, "points": span(self.walls[b.wall],
                              self.walls[b.wall].lo+b.offset, self.walls[b.wall].lo+b.offset+b.width)}
                              for b in self.bays]}

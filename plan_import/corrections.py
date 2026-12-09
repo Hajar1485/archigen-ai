@@ -22,7 +22,7 @@ class Edit(Record):
 
 class Corrections(Record):
     evidence_key: str = Field(pattern=r"^[a-f0-9]{64}$")
-    edits: list[Edit] = Field(min_length=1, max_length=4)
+    edits: list[Edit] = Field(min_length=1, max_length=32)
 
 
 class CorrectionError(ValueError):
@@ -80,7 +80,7 @@ def delivery_state(analysis, diagnostics, assisted):
     return "unsupported"
 
 
-def review_targets(analysis, topology):
+def review_targets(analysis, topology, opening_hints=None):
     """Indices in the original overlay for a short, evidence-based review queue."""
     from shapely.geometry import LineString, box
     from shapely.ops import polygonize, unary_union
@@ -98,6 +98,14 @@ def review_targets(analysis, topology):
             ranked = opening_candidates(shape, topology.walls)
             if attached_opening(ranked, topology.walls, topology.rooms) is None:
                 targets.append((0, i))
+                if opening_hints is not None:
+                    if not ranked:
+                        hint = "Aucun mur compatible. Vérifiez le mur et les extrémités de la baie."
+                    else:
+                        index = ranked[0][1]
+                        sides = "côté intérieur" if topology.walls[index].exterior else "des deux côtés"
+                        hint = f"Mur candidat {index+1}. Vérifiez que la baie donne sur une pièce {sides} sur toute sa largeur."
+                    opening_hints[i] = hint
         elif item.kind == "room" and floor.intersection(shape).area < .78*shape.area:
             targets.append((1, i))
         elif item.kind == "wall" and not shell.is_empty and not shell.intersects(shape.representative_point()):

@@ -224,7 +224,7 @@ async def plan_import(
     try:
         edits = Corrections.model_validate_json(corrections) if corrections is not None else None
     except ValidationError:
-        return error(422, "invalid_correction", "Corrections d’image invalides (quatre au maximum).")
+        return error(422, "invalid_correction", "Corrections d’image invalides (32 au maximum).")
     try:
         return await run_in_threadpool(module_result, fn, "imported", data, known_dimension_m,
                                        points=points, include_analysis=True, corrections=edits)
