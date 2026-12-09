@@ -1,5 +1,49 @@
 # CubiCasa5K fine-tuning pilot
 
+## Geometry-aware development result
+
+Commit `1abbc67` uses the published checkpoint and the existing adaptive 512/640/768 selector. The wall refinement stage measures a shared room-side face across adjacent thicknesses and connects short wall gaps with continuous raster support. Perpendicular extensions also require a direction-compatible heatmap peak. A corrected proposal must reduce topology errors, preserve opening coverage and stay close to the original room and footprint coverage. Topology distinguishes short, thin facade projections from enclosing walls and marks narrow, low-confidence room fringes as redundant when wider fitted rooms account for their area. Canonical geometry validation remains the export gate.
+
+The comparison replayed all 60 cached model outputs for the 20 development plans. No additional network inference was needed for these comparisons. Official annotations were read to score the resulting geometry. The eight-plan independent cohort remains reserved.
+
+| Development metric | Fixed 640 before | Fixed 640 after | Adaptive before | Adaptive after |
+|---|---:|---:|---:|---:|
+| Valid topology | 3/20 | 4/20 | 4/20 | 6/20 |
+| Validated metric JSON | 1/4 | 2/4 | 1/4 | 2/4 |
+| Wall precision / recall | 62.26% / 63.49% | 62.91% / 62.50% | 61.34% / 63.16% | 62.54% / 63.16% |
+| Room precision / recall | 94.57% / 63.50% | 94.62% / 64.23% | 89.91% / 71.53% | 90.00% / 72.26% |
+| Door precision / recall | 96.72% / 46.09% | 96.77% / 46.88% | 86.49% / 50.00% | 88.16% / 52.34% |
+| Window precision / recall | 92.86% / 63.11% | 93.15% / 66.02% | 93.42% / 68.93% | 93.67% / 71.84% |
+| Correct opening attachments | 112/124 | 115/128 | 117/135 | 123/141 |
+| Isolated wall errors | 25 | 19 | 15 | 9 |
+| Directionally supported orthogonal joins | 282/309 | 281/308 | 287/319 | 285/318 |
+| Median cached network time per import | 2.18 s | 2.18 s | 7.21 s | 6.67 s |
+| Median decoder plus candidate processing | 1.45 s | 2.03 s | 5.46 s | 5.51 s |
+| Median final topology | 0.120 s | 0.169 s | 0.132 s | 0.148 s |
+
+Object matches use IoU ≥ 0.50. Opening attachment uses matched openings with a known wall parent. The graph metric counts centerline joins supported by a nearby peak of the right direction. Its rate was approximately flat. The original network probabilities are identical in paired fixed-resolution runs. Fixed 640 wall recall fell by 0.99 percentage points. Adaptive resolution attempts fell from 54 to 51. The per-candidate refinement median was 0.330 s and the combined cached replay peaked at 345.5 MiB of process RAM. Separate cached 640 px processes for plan 5640 peaked at 269.8 MiB before and 270.3 MiB after. The live headless run on the same plan peaked at 1,148 MiB, including actual inference.
+
+### Ablations and reconstructions
+
+- Shared-face alignment alone restored plan 1797 and raised adaptive topology to 5/20. The observed common wall face accommodates both the exterior and interior door. The plan has no verified metric scale. Review the pixel topology overlay.
+- Wall bridges alone kept adaptive topology at 4/20 and raised correct attachments from 117/135 to 121/141 in the unguarded ablation. Collinear-only bridges reached 121/139. Directional bridges reduced plan 14927's diagnostic errors from seven to five in that ablation. The final selection gate retained a subset of the proposed corrections.
+- Corner and fringe handling without dense wall refinement kept adaptive topology at 4/20. On calibrated plan 5640, the original had 12 blocking diagnostics. Dense bridges reduced the count to four. Adding corner handling alone left two room errors, and adding the fringe rule alone left two wall errors. Using all three produced a validated metric plan. The headless import confirmed three rooms, nine wall segments and seven openings. All three rooms and seven openings matched the annotations at the benchmark threshold. The porch remains outside the enclosed footprint.
+- Equal-weight probability fusion and cross-resolution room/opening substitution were evaluated on the 16 previously failed plans. Neither recovered a valid topology, so adaptive selection continues to choose among individual predictions.
+- Headless checks confirmed metric export, 2D and Three.js rendering, and invalid-image handling for 5640 and all four protected examples. The room, wall and opening geometry of 2148, both Carpinteria ADUs and the controlled demo matched their previous exports exactly.
+
+### Remaining work and reproducibility
+
+The final adaptive pass still reports 60 opening-adjacency errors, 34 room-fit errors and nine isolated wall errors across the cohort. Several room polygons combine true open zones with corridors or wall fringe. A room can also be genuinely stepped while the canonical room record represents one rectangle. Keep the published checkpoint for now. The previous head-only pilot shows that selective freezing by itself does not preserve junction and opening precision. Before considering another GPU run, quantify unsupported wall boundaries separately from open-zone fitting and attachment failures. If weak model boundaries dominate a defined subset, compare a boundary-aware objective with preservation of the original junction and opening outputs. Choose training examples within the orthogonal single-level scope and retain a topology-based development gate.
+
+Artifacts are under `.local-review/experiments/geometry-processing`. `final/production-summary.json` contains the paired metrics. `final/refined-adaptive` holds overlays and calibrated plans, `final/viewer-5640` holds the browser import, and `5640-targeted-ablation.json` records the single-case ablation. The local evaluation script can regenerate the comparisons from the original snapshots and raw cache.
+
+```powershell
+$env:PYTHONPATH = (Get-Location).Path
+& .\.venv-cv\Scripts\python.exe .local-review/experiments/geometry-processing/final_replay.py
+```
+
+Regression results from the geometry change were 160 application Python tests passed with four skipped, 27 isolated CV tests passed and 17 JavaScript tests passed.
+
 ## Decision
 
 Keep the published checkpoint as the production default. At 640 px, the fine-tuned checkpoint reduced valid topology from **3/20 to 1/20** and validated metric JSON from **1/4 to 0/4**. The four protected examples using production adaptive inference also exposed two failed exports and one lost window. The full adaptive cohort benchmark, new training and the eight-plan independent test cohort remain pending a candidate that improves the development results and preserves the protected examples.
