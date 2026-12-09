@@ -5,6 +5,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Point = tuple[float, float]
 OFFICIAL_SHA256 = "dd20b4e1bf1d670f2125107b079df06958b1ccd36e49a464ab739aeb00b8e7a2"
+# CubiCasa wall arms use up, right, down and left, in that order.
+WALL_JUNCTION_ARMS = ((2,), (3,), (0,), (1,), (0, 3), (0, 1), (1, 2), (2, 3),
+                      (1, 2, 3), (0, 2, 3), (0, 1, 3), (0, 1, 2), (0, 1, 2, 3))
 
 
 class Record(BaseModel):

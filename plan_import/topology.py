@@ -342,6 +342,27 @@ def separate_rooms(detections, cells, solid):
         yield item, shape
 
 
+def corner_projection(wall, lo, hi, axes, shell):
+    """Recognize a thin wall end beyond a supported exterior corner."""
+    length = hi-lo
+    for end, direction in ((lo, -1), (hi, 1)):
+        corner = Point(wall.point(end))
+        if not shell.boundary.covers(corner):
+            continue
+        continuations = [other for other in axes
+                         if other is not wall and other.horizontal == wall.horizontal and other.line == wall.line
+                         and (other.lo if direction > 0 else other.hi) == end
+                         and other.thickness >= 2*wall.thickness and other.hi-other.lo >= 2*length]
+        transverse = [other for other in axes if other.horizontal != wall.horizontal and other.line == end
+                      and other.lo <= wall.line <= other.hi and other.thickness >= 2*wall.thickness]
+        if any(length <= 2*min(a.thickness, b.thickness)
+               and shell.boundary.intersection(LineString([a.point(a.lo), a.point(a.hi)])).length >= length
+               and shell.boundary.intersection(LineString([b.point(b.lo), b.point(b.hi)])).length >= length
+               for a in continuations for b in transverse):
+            return True
+    return False
+
+
 def wall_parts(axes, shell, outside, rooms, bays, railings=()):
     if shell.is_empty or shell.geom_type != "Polygon":
         return axes, 0
@@ -385,8 +406,8 @@ def wall_parts(axes, shell, outside, rooms, bays, railings=()):
                                 <= 4*(hi-lo) and rail.distance(shell.boundary) <= 2*wall.thickness):
                             opposite_rail = True
                             break
-                outdoor = enclosure_free and (coverage >= .85 or
-                                                (meets_facade and (coverage >= .35 or opposite_rail)))
+                outdoor = enclosure_free and (coverage >= .85 or (meets_facade and (
+                    coverage >= .35 or opposite_rail or corner_projection(wall, lo, hi, axes, shell))))
             if outdoor:
                 accessory_n += 1
             elif (not any(inside) and hi-lo <= 2.5*wall.thickness
@@ -535,6 +556,25 @@ def append_bay(bays, bay, thickness):
     return True
 
 
+def redundant_room_fragment(item, shape, occupied, axes, solid):
+    """Reject a narrow low-confidence fringe already explained by fitted rooms."""
+    if item.score > .55 or not occupied or not axes:
+        return False
+    free = shape.difference(solid)
+    if free.is_empty:
+        return False
+    min_x, min_y, max_x, max_y = free.bounds
+    thickness = median(wall.thickness for wall in axes)
+    if free.area > 2*thickness*max(max_x-min_x, max_y-min_y):
+        return False
+    if not any(room.area >= 6*free.area and room.intersection(free).area >= .65*free.area
+               for room in occupied):
+        return False
+    interior = unary_union(occupied)
+    return (interior.intersection(free).area >= .75*free.area
+            and interior.buffer(.55*thickness).covers(free))
+
+
 def fit_rooms(regions, axes, shell, solid, apertures, ranks):
     rooms, occupied, sources, issues = [], [], {}, []
     regions = list(regions)
@@ -569,15 +609,23 @@ def fit_rooms(regions, axes, shell, solid, apertures, ranks):
                                 rooms[i], occupied[i] = revised, box(*revised.bounds)
                                 room = proposal
                 if room is None:
-                    issues.append(("overlapping_rooms", f"Pièce {index} en conflit avec une autre pièce."))
+                    issues.append((item, shape, "overlapping_rooms", f"Pièce {index} en conflit avec une autre pièce."))
             else:
-                issues.append(("irregular_room", f"Pièce {index} : rectangle et contours détectés incompatibles."))
+                issues.append((item, shape, "irregular_room",
+                               f"Pièce {index} : rectangle et contours détectés incompatibles."))
         if room is not None:
             rooms.append(room)
             occupied.append(box(*room.bounds))
             sources[room.id] = source
     evidence = {key: shape.difference(solid) for key, (_, _, shape) in sources.items()}
-    return rooms, evidence, issues
+    diagnostics = [
+        Diagnostic(code="redundant_room_fragment", severity="warning",
+                   message="Une frange de segmentation se confond avec les pièces déjà ajustées.")
+        if redundant_room_fragment(item, shape, occupied, axes, solid)
+        else Diagnostic(code=code, message=message)
+        for item, shape, code, message in issues
+    ]
+    return rooms, evidence, diagnostics
 
 
 def reconstruct(analysis: ImageAnalysis) -> Topology:
@@ -636,8 +684,7 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
                  for _, index, lo, hi in ranked[:1]]
 
     rooms, evidence_by_id, room_issues = fit_rooms(room_regions, axes, shell, solid, apertures, aperture_ranks)
-    for code, message in room_issues:
-        issue(code, message)
+    diagnostics.extend(room_issues)
 
     align_open_zone_seams(rooms, evidence_by_id, axes, aperture_ranks)
 

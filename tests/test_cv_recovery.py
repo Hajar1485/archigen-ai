@@ -9,9 +9,10 @@ from plan_import.inference import Prediction
 from plan_import import selection
 from plan_import.topology import (
     Axis, Bay, RoomFit, align_open_zone_seams, append_bay, attached_opening,
-    clear_cells, join_axes, merge_axes, opening_candidates, polygon, room_fit, separate_rooms, wall_parts,
+    clear_cells, join_axes, merge_axes, opening_candidates, polygon, redundant_room_fragment,
+    room_fit, separate_rooms, wall_parts,
 )
-from plan_import.wall_recovery import recover_walls, trim_wall_projections
+from plan_import.wall_recovery import align_wall_step_faces, bridge_wall_bands, recover_walls, trim_wall_projections
 from shapely.geometry import box
 
 
@@ -203,3 +204,78 @@ def test_short_thick_projection_requires_dense_wall_and_two_matching_neighbors()
     assert trim_wall_projections(prediction, candidates[:2])[1] == 0
     regions[2, 38:62, 40:80] = .9
     assert trim_wall_projections(prediction, candidates)[1] == 0
+
+
+def test_collinear_gap_requires_wall_probability_across_the_span():
+    t = RasterTransform(width=120, height=120, resized_width=120, resized_height=120,
+                        pad_left=0, pad_top=0, input_width=120, input_height=120)
+    candidates = [Detection(kind="wall", label="wall", score=.8, points=list(s.exterior.coords)[:-1])
+                  for s in (box(10, 30, 40, 38), box(50, 30, 80, 38))]
+    regions = np.zeros((12, 120, 120))
+    regions[2, 30:38, 40:50] = .9
+    prediction = Prediction(t, "0"*64, np.empty(0), regions, np.zeros((11, 120, 120)), 0.)
+    refined, count = bridge_wall_bands(prediction, candidates, [])
+    assert count == 2
+    assert polygon(refined[0]).bounds == (10, 30, 50, 38)
+    assert polygon(refined[1]).bounds == (40, 30, 80, 38)
+    regions[2, 30:38, 44:46] = 0
+    assert bridge_wall_bands(prediction, candidates, [])[1] == 0
+
+
+def test_perpendicular_gap_requires_an_orientation_compatible_junction():
+    t = RasterTransform(width=120, height=120, resized_width=120, resized_height=120,
+                        pad_left=0, pad_top=0, input_width=120, input_height=120)
+    candidates = [Detection(kind="wall", label="wall", score=.8, points=list(s.exterior.coords)[:-1])
+                  for s in (box(10, 40, 47, 50), box(53, 20, 63, 80))]
+    regions = np.zeros((12, 120, 120))
+    regions[2, 40:50, 47:58] = .9
+    prediction = Prediction(t, "0"*64, np.empty(0), regions, np.zeros((11, 120, 120)), 0.)
+    wrong = Junction(point=(58, 45), channel=11, score=.9)
+    correct = Junction(point=(58, 45), channel=9, score=.9)
+    assert bridge_wall_bands(prediction, candidates, [wrong])[1] == 0
+    refined, count = bridge_wall_bands(prediction, candidates, [correct])
+    assert count == 1
+    assert polygon(refined[0]).bounds == (10, 40, 58, 50)
+
+
+def test_stepped_wall_reconciles_only_a_shared_room_side_with_dense_support():
+    t = RasterTransform(width=120, height=120, resized_width=120, resized_height=120,
+                        pad_left=0, pad_top=0, input_width=120, input_height=120)
+    regions = np.zeros((12, 120, 120))
+    regions[2, 10:55, 40:56] = .9
+    regions[2, 55:105, 47:56] = .9
+    regions[4, 10:105, 56:90] = .9
+    prediction = Prediction(t, "0"*64, np.empty(0), regions, np.zeros((11, 120, 120)), 0.)
+    walls = [Detection(kind="wall", label="wall", score=.8, points=list(s.exterior.coords)[:-1])
+             for s in (box(40, 10, 60, 55), box(47, 55, 53, 105))]
+    refined, count = align_wall_step_faces(prediction, walls)
+    assert count == 2
+    assert [polygon(wall).bounds for wall in refined] == [(40, 10, 56, 55), (47, 55, 56, 105)]
+    regions[2, 55:105, 54:56] = 0
+    regions[4, 55:105, 54:56] = .9
+    assert align_wall_step_faces(prediction, walls)[1] == 0
+
+
+def test_short_corner_projections_need_a_connected_facade_and_no_opening():
+    shell = box(30, 20, 100, 100)
+    facade = Axis(True, 20, 30, 100, 12)
+    neighbor = Axis(False, 30, 20, 100, 12)
+    detail = Axis(True, 20, 14, 30, 4)
+    walls, removed = wall_parts([facade, neighbor, detail], shell, None, [], [])
+    assert removed == 1
+    assert all(wall.lo != detail.lo for wall in walls)
+    assert wall_parts([neighbor, detail], shell, None, [], [])[1] == 0
+    opening = box(16, 18, 25, 22)
+    assert wall_parts([facade, neighbor, detail], shell, None, [], [(None, opening)])[1] == 0
+
+
+def test_room_fringe_must_be_narrow_and_explained_by_a_larger_fitted_room():
+    fringe = box(18, 94, 82, 101)
+    item = Detection(kind="room", label="living", score=.46, points=list(fringe.exterior.coords)[:-1])
+    floor = box(0, 0, 100, 100)
+    walls = [Axis(True, 0, 0, 100, 10)]
+    solid = box(0, -5, 100, 5)
+    assert redundant_room_fragment(item, fringe, [floor], walls, solid)
+    assert not redundant_room_fragment(item.model_copy(update={"score": .8}), fringe, [floor], walls, solid)
+    assert not redundant_room_fragment(item, box(18, 94, 82, 110), [floor], walls, solid)
+    assert not redundant_room_fragment(item, fringe, [], walls, solid)

@@ -269,7 +269,7 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
             append("outside" if cls == 1 else "room", ROOMS[cls], list(part.exterior.coords),
                    [list(ring.coords) for ring in part.interiors], regions[cls])
 
-    from .wall_recovery import trim_wall_projections
+    from .wall_recovery import refine_wall_geometry, trim_wall_projections
 
     candidates, trimmed = trim_wall_projections(prediction, candidates)
     if trimmed:
@@ -283,11 +283,12 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
         diagnostics.append(Diagnostic(code="no_detections", message="Aucun contour exploitable détecté."))
     if len(candidates) > 600:
         diagnostics.append(Diagnostic(code="too_many_detections", message="Plan trop complexe pour cet import."))
-    return ImageAnalysis(image_sha256=hashlib.sha256(image).hexdigest(), model_revision=REVISION,
-                         checkpoint_sha256=prediction.checkpoint_sha256, transform=transform, detections=candidates[:600],
-                         junctions=junctions,
-                         diagnostics=diagnostics, inference_seconds=prediction.seconds,
-                         postprocess_seconds=perf_counter() - start, peak_working_set_mib=_peak_memory())
+    analysis = ImageAnalysis(image_sha256=hashlib.sha256(image).hexdigest(), model_revision=REVISION,
+                             checkpoint_sha256=prediction.checkpoint_sha256, transform=transform,
+                             detections=candidates[:600], junctions=junctions, diagnostics=diagnostics,
+                             inference_seconds=prediction.seconds, postprocess_seconds=perf_counter() - start)
+    refined = refine_wall_geometry(prediction, analysis)
+    return refined.model_copy(update={"peak_working_set_mib": _peak_memory()})
 
 
 def main():

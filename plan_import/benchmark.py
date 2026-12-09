@@ -20,7 +20,7 @@ from shapely.geometry import Polygon, box
 
 from common.schema import Plan
 
-from .analysis import Detection, ImageAnalysis, OFFICIAL_SHA256, Record
+from .analysis import Detection, ImageAnalysis, OFFICIAL_SHA256, Record, WALL_JUNCTION_ARMS
 from .calibration import Reference
 from .conversion import Preview, convert
 from .evaluate import CLASSES, Truth, match, metric_errors, ratio, score
@@ -203,6 +203,28 @@ def axis_shape(wall, lo, hi):
     return box(x1-dx, y1-dy, x2+dx, y2+dy)
 
 
+def wall_junction_support(walls, junctions):
+    """Count actual orthogonal joins backed by a directional junction peak."""
+    nodes = {}
+    horizontal = [wall for wall in walls if wall.horizontal]
+    vertical = [wall for wall in walls if not wall.horizontal]
+    for h in horizontal:
+        for v in vertical:
+            if not (h.lo <= v.line <= h.hi and v.lo <= h.line <= v.hi):
+                continue
+            direction, width = nodes.setdefault((v.line, h.line), (set(), min(h.thickness, v.thickness)))
+            for arm, length in enumerate((h.line-v.lo, h.hi-v.line, v.hi-h.line, v.line-h.lo)):
+                if length >= width/2:
+                    direction.add(arm)
+    marks = [(mark.point, WALL_JUNCTION_ARMS[mark.channel]) for mark in junctions
+             if mark.channel < len(WALL_JUNCTION_ARMS) and mark.score >= .35]
+    eligible = [(x, y, arms, width) for (x, y), (arms, width) in nodes.items()
+                if (arms & {0, 2}) and (arms & {1, 3})]
+    supported = sum(any(arms.issubset(observed) and max(abs(x-px), abs(y-py)) <= width
+                        for (px, py), observed in marks) for x, y, arms, width in eligible)
+    return {"supported": supported, "joins": len(eligible)}
+
+
 def topology_score(analysis, annotation, review, *, plan_path=None):
     start = perf_counter()
     topology = reconstruct(analysis)
@@ -217,6 +239,7 @@ def topology_score(analysis, annotation, review, *, plan_path=None):
               "seconds": perf_counter() - start,
               "consistent": not any(d.severity == "error" for d in topology.diagnostics),
               "canonical_valid": None, "viewer_ready": review.viewer_ready}
+    result["wall_junctions"] = wall_junction_support(topology.walls, analysis.junctions)
     matches = {}
     for kind, shapes in actual.items():
         expected = [(i, polygon(d)) for i, d in enumerate(annotation.truth.detections) if d.kind == kind]
@@ -265,6 +288,10 @@ def summarize(rows):
     counts = np.array([n["junctions"] for n in network], dtype=int).sum(axis=0) if network else None
     attached = sum(x["attachment"]["correct"] for x in architecture)
     comparable = sum(x["attachment"]["reference_parent_known"] for x in architecture)
+    graph = {key: sum(row.get("wall_junctions", {}).get(key, 0) for row in architecture)
+             for key in ("supported", "joins")}
+    isolated = sum(item["code"] == "unconnected_wall" and item["severity"] == "error"
+                   for row in architecture for item in row.get("diagnostics", []))
     regions = segmentation_rates(np.sum([n["regions"] for n in network], axis=0), ROOMS) if network else None
 
     def median_or_none(values):
@@ -288,6 +315,7 @@ def summarize(rows):
                                       sum(len(x["room_iou"]) for x in architecture)),
             "attachment_accuracy": ratio(attached, comparable),
             "attachment": {"correct": attached, "reference_parent_known": comparable},
+            "wall_graph": {"isolated_fragments": isolated, "directional_junctions": graph},
             "runtime_seconds_median": {
                 "network": median_or_none([n["seconds"] for n in network]),
                 "inference_attempts": median_or_none([row.get("inference_seconds") for row in rows]),
