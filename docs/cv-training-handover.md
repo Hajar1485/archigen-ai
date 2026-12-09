@@ -1,5 +1,38 @@
 # CubiCasa5K fine-tuning pilot
 
+## Frozen supervised import workflow
+
+Local acceptance candidate `5883837` uses the original pretrained checkpoint and the existing geometry validators. Reviewers can revise or remove original detections and their own additions, undo changes, and preview the resulting fit on the image independently of calibration. The panel accepts 32 pending edits. For a door or window, the reviewer can select a highlighted wall and mark both jambs. The measured wall band supplies the across-wall extent. Validation still determines whether the opening actually serves the adjacent rooms. The panel identifies candidate walls for unresolved openings and offers a JSON download after completed metric validation. Changing the draft, image or calibration invalidates that download.
+
+### Development acceptance rehearsal
+
+The original 20-plan benchmark had seven automatic topologies and two automatic exports among four verified scale references. With image-guided corrections, four **additional** plans have demonstrated valid topology (8344, 1066, 7799 and 8299). The combined counts are **11/20 topologies and 4/4 metric exports**. Four inputs had insufficient evidence for the limited correction workflow. Five remained unresolved after one review pass.
+
+The eight previously untested review candidates were uploaded through the production import panel in headless Edge. The benchmark worker replayed the original image-hash-matched predictions. A reviewer inspected the source raster and prediction overlay, then browser automation selected elements, clicked the visible image, exercised undo, and submitted corrections. There were no direct edits to canonical JSON. Reference labels were used for offline scoring after the UI actions. Object counts below are matches at IoU ≥ 0.50 divided by the reference count, including partial fits for rejected plans.
+
+| Plan | Net edits and purpose | Rooms | Doors | Windows | Result |
+|---|---|---:|---:|---:|---|
+| 1241 | 3, redraw two rooms and add vestibule | 8/8 | 6/7 | 4/4 | Rejected. One isolated wall and one unresolved opening |
+| 1066 | 4, redraw two room boundaries and add two rooms | 10/10 | 8/9 | 5/6 | Valid pixel topology. Scale unavailable |
+| 7799 | 3, redraw two room boundaries and add vestibule | 12/15 | 10/14 | 8/15 | Valid metric JSON, 2D and Three.js. Only 7/18 comparable openings matched the reference parent |
+| 8299 | 5, remove three conflicting floor regions and redraw two rooms | 3/3 | 3/3 | 3/4 | Valid pixel topology. Scale unavailable |
+| 14017 | 5, redraw three rooms and add two rooms | 8/9 | 7/8 | 4/6 | Rejected. Three unresolved opening adjacencies |
+| 14599 | 4, redraw two rooms and add two rooms | 6/8 | 3/7 | 5/5 | Rejected. One unresolved opening adjacency |
+| 14927 | 6, remove three small detections and redraw three rooms | 3/4 | 1/3 | 0/1 | Rejected. Irregular room fit and one unresolved opening |
+| 8079 | 5, redraw hall, add two rooms, one wall band and one door | 5/5 | 2/5 | 3/3 | Rejected. Two unresolved opening adjacencies |
+
+Each traced element took two image clicks plus target selection and a draw command. Each case included one extra undo and replay of its first edit. Automated editing through submission took approximately 5–10 seconds per case, excluding image inspection and initial inference. Human review time was not measured. Only 7799 had verified scale in this group. Pixel-only or rejected results did not replace the current metric plan or enable downloading the draft.
+
+### Fidelity and browser regressions
+
+* **2039** retained its automatic topology. Four optional source-guided window edits raised matched windows from 2/6 to **5/6**. All nine rooms, all eight doors and all 13 comparable opening parents matched. Scale remains unavailable.
+* **8344** used eight edits in total, including the earlier combined kitchen/living room correction and a visible lower service-room partition and door. Matched rooms increased from 8/10 to **9/10** and doors from 8/10 to **9/10**. All eight windows and all 17 comparable opening parents matched. The calibrated download and both viewers passed.
+* Five genuine model imports verified upload, completed metric export, 2D, Three.js and corrupt-image handling. The downloaded plan equaled the API result, and the rooms, walls and openings equaled the previous protected JSON for 2148, 5640, both Carpinteria ADUs and the controlled demonstration. A deliberate duplicate opening on a selected wall produced a blocking diagnostic. Separate browser checks exercised revision of an added room, removal and undo, pixel preview, opening-specific feedback and rejection of a blank raster. Application tests passed 164 with four skipped, isolated CV tests passed 27, JavaScript passed 17, and the final targeted import suite passed 18.
+
+Freeze this version for **supervised acceptance testing**. A reviewer must compare the result to the source before using it. Missing partitions and room boundaries still leave genuine openings without a valid adjacent room. A valid export can also have missing elements or incorrect parent walls, as on 7799. These are the remaining blockers to dependable unattended delivery. The eight independent plans remain reserved until explicit authorization. In acceptance testing, record human time separately and score room, wall and opening completeness and parent attachment alongside export validity.
+
+Local evidence is in `.local-review/experiments/user-review/`. `scored.json` contains all per-case fidelity counts and diagnostics. Each `*-result.json` records browser actions and elapsed interaction time. Draft overlays, downloaded metric JSONs, 3D screenshots, protected imports and regression logs are in the same directory. The scoped browser drivers and hash-keyed cache adapter are kept with the artifacts.
+
 ## Application delivery with constrained fitting and image corrections
 
 Local implementation commit `0968a77` keeps the published model and adaptive selector. The application tries its existing reconstruction first. On failure, `plan_import/optimizer.py` tries the observed wall graph, then at most three alternatives using wall replacements measured by the CV worker from wall masks and junctions. Within each connected graph, CP-SAT selects one supported rectangle per observed room region and a feasible wall parent for every detected opening. A semantic region may split across separate wall-enclosed cells. Candidates must fit the observed floor, respect room faces and leave room interiors disjoint. The final attachment checks and the existing completed metric validator still apply. The solver has one worker, up to one second per solve and a shared three-second fallback budget. Graph preparation and final checks also take time. The fallback returns the original diagnostics when it cannot produce a complete fit.
