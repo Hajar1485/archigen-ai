@@ -1,5 +1,46 @@
 # CubiCasa5K fine-tuning pilot
 
+## Application delivery with constrained fitting and image corrections
+
+Local implementation commit `0968a77` keeps the published model and adaptive selector. The application tries its existing reconstruction first. On failure, `plan_import/optimizer.py` tries the observed wall graph, then at most three alternatives using wall replacements measured by the CV worker from wall masks and junctions. Within each connected graph, CP-SAT selects one supported rectangle per observed room region and a feasible wall parent for every detected opening. A semantic region may split across separate wall-enclosed cells. Candidates must fit the observed floor, respect room faces and leave room interiors disjoint. The final attachment checks and the existing completed metric validator still apply. The solver has one worker, up to one second per solve and a shared three-second fallback budget. Graph preparation and final checks also take time. The fallback returns the original diagnostics when it cannot produce a complete fit.
+
+### Paired automatic development results
+
+The comparison used the same 20 selected adaptive predictions, current wall refinement, scoring thresholds and four verified scale references. Only local cached pretrained outputs were used for the cohort replay. SVGs supplied the independent scoring labels. The eight reserved plans were excluded.
+
+| Metric | Previous adaptive | With fallback |
+|---|---:|---:|
+| Valid pixel topology | 6/20 | 7/20 |
+| Validated metric exports | 2/4 | 2/4 |
+| Correct opening attachments among matches with known parent | 123/141 | 127/145 |
+| Room precision / recall | 90.0% / 72.3% | 90.2% / 73.7% |
+| Door precision / recall | 88.2% / 52.3% | 88.8% / 55.5% |
+| Window precision / recall | 93.7% / 71.8% | 93.7% / 71.8% |
+| Wall precision / recall | 62.5% / 63.2% | 62.5% / 63.2% |
+| Matched room mean IoU | 0.9148 | 0.9155 |
+| Isolated-wall errors | 9 | 9 |
+| Directionally supported wall joins | 285/318 | 285/318 |
+| Median topology time in paired replay | 0.073 s | 0.107 s |
+| Peak process working set in separate scoring runs | 78.3 MiB | 120.4 MiB |
+
+The same candidate selection used a median 6.67 s of recorded inference and 5.51 s of decoding and selection. The memory comparison covers scoring and reconstruction in the application environment. A separate headless assisted import of 8344 recorded a 1,233 MiB inference-worker high-water mark.
+
+Plan **2039** gained an automatic pixel reconstruction. The solver separated an entry detection across a wall and fit the remaining area beside the open living space. The browser displayed the fitted overlay on the original image. The benchmark matched 9/9 reference rooms, 8/8 doors, 2/6 windows and 11/17 wall segments at IoU ≥ 0.50. All ten matched openings had the correct wall parent. There is no verified scale for this plan.
+
+### User-assisted delivery and regressions
+
+The import panel displays measured geometry in pixels and highlights detections to review. A user can add, redraw or remove up to four detected rooms, wall bands or openings against the image. Two clicks specify a replacement rectangle, separately from the scale reference. The server verifies the original evidence fingerprint, reapplies all edits to the original prediction and repeats validation. Successful corrected exports have an `import-assisted-` ID, an explicit warning and an API review record of the edits. An uncertain or unsupported result leaves the previously displayed metric plan intact.
+
+Before intervention, seven cases had valid topology, nine were offered limited corrections and four had insufficient evidence for that workflow. **One of the nine was attempted**. On calibrated plan **8344**, image review identified a single shared kitchen/living area. The reviewer removed the separate kitchen candidate, traced the shared room and redrew the bathroom door span. A genuine headless image import applied the three edits and rendered the validated export in 2D and Three.js. Against the annotations, all eight fitted rooms, eight doors and eight windows matched. Two reference rooms and two doors were missing. All 16 placed openings matched their wall parents. One room retained an access warning. Across both paths there are **8/20 demonstrated topologies and 3/4 demonstrated metric exports**. Recovery among the eight other review candidates is unmeasured.
+
+All five protected image imports passed in headless Chromium, including corrupt-image handling. Their exported rooms, walls and openings matched the previous metric JSON exactly for 2148, 5640, both Carpinteria ADUs and the controlled demo. The application suite passed 164 tests with four skipped, the isolated CV suite passed 27 and JavaScript passed 17. After finalizing the overlay and review payload, the 18 import tests and the 2039 and 8344 browser paths passed.
+
+### Delivery decision and local evidence
+
+Keep the feature local for supervised use. Defer the independent evaluation and integration. The remaining 13 automatic failures contain 56 unresolved opening adjacencies, 33 room-fit errors and nine isolated wall errors. Even a valid topology can miss real openings. The most direct next step is to use the correction panel on the **eight remaining review candidates**, recording edit counts, unresolved geometry and fidelity against the raster before scoring. This will distinguish cases solvable by limited input from cases where a stepped or open-plan space cannot fit a single canonical room rectangle. The reserved cohort can then evaluate a frozen workflow with automatic and assisted outcomes reported separately.
+
+Local evidence is in `.local-review/experiments/global-delivery/`. The paired records are `baseline.json` and `report.json`. `viewer-2039/cv-pixel-topology.png` shows the automatic overlay. `viewer-8344/` contains the actual browser response, edits, metric JSON and screenshots. `07-assisted-score.json` scores the browser edits. `viewer-2148/`, `viewer-5640/`, `viewer-carpinteria-400/`, `viewer-carpinteria-480/` and `viewer-controlled/` retain the protected imports. For a scoring replay, set `PYTHONPATH` to the repository root and run `replay.py` from this evidence directory by path with the application Python and repository working directory. The argument `base` selects the previous resolver. The existing `NN-input.json` and `NN-score.json` files suffice.
+
 ## Geometry-aware development result
 
 Commit `1abbc67` uses the published checkpoint and the existing adaptive 512/640/768 selector. The wall refinement stage measures a shared room-side face across adjacent thicknesses and connects short wall gaps with continuous raster support. Perpendicular extensions also require a direction-compatible heatmap peak. A corrected proposal must reduce topology errors, preserve opening coverage and stay close to the original room and footprint coverage. Topology distinguishes short, thin facade projections from enclosing walls and marks narrow, low-confidence room fringes as redundant when wider fitted rooms account for their area. Canonical geometry validation remains the export gate.
