@@ -27,7 +27,7 @@ class Preview(Exception):
         self.analysis = analysis
 
 
-def convert(analysis: ImageAnalysis, reference: Reference | None):
+def convert(analysis: ImageAnalysis, reference: Reference | None, *, topology=None):
     if reference is None:
         raise Preview("calibration_required", analysis)
     try:
@@ -37,7 +37,8 @@ def convert(analysis: ImageAnalysis, reference: Reference | None):
             Diagnostic(code="invalid_calibration", message=str(exc))
         ])) from exc
 
-    topology = reconstruct(analysis)
+    if topology is None:
+        topology = reconstruct(analysis)
     if any(item.severity == "error" for item in topology.diagnostics):
         raise Preview("unsupported_geometry", analysis.model_copy(update={"diagnostics": topology.diagnostics}))
 

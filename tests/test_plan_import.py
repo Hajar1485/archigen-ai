@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 
 
 import pytest
@@ -65,6 +66,61 @@ def test_metric_geometry_and_completed_profile(analysis, reference):
     assert not validate_geometry(plan, completed=True).errors
     assert not validate_geometry(plan, completed=True).warnings
     assert len(warnings) == 2
+
+
+def test_global_fallback_combines_enclosed_cells_and_open_room_boundaries(analysis, reference):
+    from plan_import.optimizer import resolve
+
+    # One semantic floor crosses a real partition and occupies part of the adjacent cell.
+    analysis.detections[5].points = [(55,55),(345,55),(345,125),(195,125),(195,245),(55,245)]
+    analysis.detections[6] = rectangle("room",205,125,345,245,"bedroom")
+    assert any(d.severity == "error" for d in reconstruct(analysis).diagnostics)
+    topology = resolve(analysis)
+    assert [d.code for d in topology.diagnostics] == ["global_fit"]
+    plan, _ = convert(analysis, reference, topology=topology)
+    assert len(plan.rooms) == 3 and len(plan.openings) == 3
+    assert not validate_geometry(plan, completed=True).errors
+
+
+def test_optimizer_cannot_discard_an_unattached_aperture_or_invent_a_wall(analysis):
+    from plan_import.optimizer import resolve
+
+    original = reconstruct(analysis)
+    assert resolve(analysis) == original
+    analysis.detections.append(rectangle("door", 140, 110, 160, 120))
+    failed = resolve(analysis)
+    assert any(d.code == "ambiguous_opening" for d in failed.diagnostics)
+    assert failed.walls == original.walls
+
+
+def test_assisted_import_uses_original_evidence_and_preserves_metric_validation(monkeypatch, analysis):
+    displaced = deepcopy(analysis.detections[-1])
+    analysis.detections[-1] = rectangle("window",260,90,310,100)
+    monkeypatch.setattr(worker, "ask", lambda _: analysis)
+    preview = upload().json()
+    review = preview["review"]
+    assert review["state"] == "correction_required" and 9 in review["targets"]
+    edits = dict(evidence_key=review["evidence_key"], edits=[
+        dict(action="replace", kind="window", target=9, corners=[displaced.points[0], displaced.points[2]])])
+    form = dict(x1=50, y1=50, x2=350, y2=50, known_dimension_m=6, corrections=json.dumps(edits))
+    corrected = upload(form).json()
+    assert corrected["review"]["state"] == "assisted"
+    assert corrected["plan"]["plan_id"].startswith("import-assisted-")
+    assert corrected["plan"]["import_metadata"]["meters_per_pixel"] == .02
+    assert len(corrected["plan"]["openings"]) == 3
+    assert "plan" not in upload({k:v for k,v in form.items() if k != "corrections"}).json()
+    edits["edits"][0]["corners"] = [[260,90],[310,100]]
+    assert "plan" not in upload(dict(form, corrections=json.dumps(edits))).json()
+    edits["edits"][0]["corners"] = [[-1,0],[310,55]]
+    assert upload(dict(form, corrections=json.dumps(edits))).status_code == 422
+    edits["evidence_key"] = "0"*64
+    assert upload(dict(form, corrections=json.dumps(edits))).json()["error"]["code"] == "invalid_correction"
+
+
+def test_blank_analysis_is_unsupported_even_without_metric_scale(monkeypatch, analysis):
+    monkeypatch.setattr(worker, "ask", lambda _: analysis.model_copy(update={"detections":[]}))
+    payload = upload().json()
+    assert payload["review"]["state"] == "unsupported" and "plan" not in payload
 
 
 def test_room_fit_retains_observations_and_rejects_irregular_room(analysis, reference):

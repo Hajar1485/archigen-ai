@@ -1,0 +1,105 @@
+"""Explicit edits in the oriented source raster, replayed against the original prediction."""
+from hashlib import sha256
+from typing import Literal
+
+from pydantic import Field, model_validator
+
+from .analysis import Detection, Point, Record
+
+
+class Edit(Record):
+    action: Literal["add", "replace", "remove"]
+    target: int | None = Field(default=None, ge=0)
+    kind: Literal["room", "wall", "door", "window"]
+    corners: tuple[Point, Point] | None = None
+
+    @model_validator(mode="after")
+    def check_action(self):
+        if (self.target is None) != (self.action == "add") or (self.corners is None) != (self.action == "remove"):
+            raise ValueError("Cible ou rectangle incompatible avec la correction.")
+        return self
+
+
+class Corrections(Record):
+    evidence_key: str = Field(pattern=r"^[a-f0-9]{64}$")
+    edits: list[Edit] = Field(min_length=1, max_length=4)
+
+
+class CorrectionError(ValueError):
+    pass
+
+
+def evidence_key(analysis):
+    evidence = analysis.model_dump_json(include={"image_sha256", "checkpoint_sha256", "model_revision",
+                                                 "transform", "detections", "junctions"})
+    return sha256(evidence.encode()).hexdigest()
+
+
+def apply_edits(analysis, changes):
+    if changes.evidence_key != evidence_key(analysis):
+        raise CorrectionError("Les détections ont changé. Relancez l’analyse avant de les corriger.")
+    items = list(analysis.detections)
+    used = set()
+    for edit in changes.edits:
+        original = None
+        if edit.target is not None:
+            if (edit.target in used or edit.target >= len(analysis.detections)
+                    or analysis.detections[edit.target].kind != edit.kind):
+                raise CorrectionError("La cible de correction est invalide ou utilisée deux fois.")
+            original = items[edit.target]
+            used.add(edit.target)
+        if edit.action == "remove":
+            items[edit.target] = None
+            continue
+        (x, y), (xx, yy) = edit.corners
+        left, right = sorted((x, xx))
+        top, bottom = sorted((y, yy))
+        if not (0 <= left < right <= analysis.transform.width and 0 <= top < bottom <= analysis.transform.height):
+            raise CorrectionError("Tracez un rectangle non vide à l’intérieur de l’image.")
+        points = [(left,top), (right,top), (right,bottom), (left,bottom)]
+        item = Detection(kind=edit.kind, label=original.label if original else
+                         ("other" if edit.kind == "room" else edit.kind), score=original.score if original else 1.,
+                         points=points)
+        if original is None:
+            items.append(item)
+        else:
+            items[edit.target] = item
+    return analysis.model_copy(update={"detections": [item for item in items if item is not None],
+                                       "wall_alternatives": {}})
+
+
+def delivery_state(analysis, diagnostics, assisted):
+    errors = [d.code for d in diagnostics if d.severity == "error"]
+    if not errors:
+        return "assisted" if assisted else "automatic"
+    correctable = {"irregular_room", "overlapping_rooms", "unsupported_envelope", "unconnected_wall",
+                   "ambiguous_opening", "overlapping_openings", "opening_adjacency", "no_entrance"}
+    kinds = {d.kind for d in analysis.detections}
+    if len(errors) <= 9 and set(errors) <= correctable and {"wall","room"} <= kinds:
+        return "correction_required"
+    return "unsupported"
+
+
+def review_targets(analysis, topology):
+    """Indices in the original overlay for a short, evidence-based review queue."""
+    from shapely.geometry import LineString, box
+    from shapely.ops import polygonize, unary_union
+    from .topology import attached_opening, opening_candidates, polygon
+
+    floor = unary_union([box(*r.bounds) for r in topology.rooms])
+    lines = [LineString([w.point(w.lo), w.point(w.hi)]) for w in topology.walls]
+    shell = unary_union(list(polygonize(unary_union(lines))))
+    targets = []
+    for i, item in enumerate(analysis.detections):
+        shape = polygon(item)
+        if shape.is_empty or not shape.is_valid:
+            continue
+        if item.kind in ("door", "window"):
+            ranked = opening_candidates(shape, topology.walls)
+            if attached_opening(ranked, topology.walls, topology.rooms) is None:
+                targets.append((0, i))
+        elif item.kind == "room" and floor.intersection(shape).area < .78*shape.area:
+            targets.append((1, i))
+        elif item.kind == "wall" and not shell.is_empty and not shell.intersects(shape.representative_point()):
+            targets.append((2, i))
+    return [i for _, i in sorted(targets)]

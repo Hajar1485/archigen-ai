@@ -225,9 +225,9 @@ def wall_junction_support(walls, junctions):
     return {"supported": supported, "joins": len(eligible)}
 
 
-def topology_score(analysis, annotation, review, *, plan_path=None):
+def topology_score(analysis, annotation, review, *, plan_path=None, resolver=reconstruct):
     start = perf_counter()
-    topology = reconstruct(analysis)
+    topology = resolver(analysis)
     walls = [axis_shape(w, w.lo, w.hi) for w in topology.walls]
     rooms = [box(*r.bounds) for r in topology.rooms]
     openings = [(b.kind, b.wall, axis_shape(topology.walls[b.wall],
@@ -261,7 +261,7 @@ def topology_score(analysis, annotation, review, *, plan_path=None):
                             "accuracy": ratio(correct, comparable)}
     if review.calibration:
         try:
-            plan, warnings = convert(analysis, review.calibration)
+            plan, warnings = convert(analysis, review.calibration, topology=topology)
         except Preview as exc:
             result.update(canonical_valid=False, failure_stage=(
                 "calibration" if exc.status == "invalid_calibration" else

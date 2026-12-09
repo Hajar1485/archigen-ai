@@ -100,8 +100,21 @@
           <button id="img-reset" type="button" class="secondary" disabled>Effacer les points</button>
         </div>
         <label class="import-toggle"><input id="img-detections" type="checkbox" checked> Superposer les détections</label>
+        <label id="img-fit-control" hidden><input id="img-fit" type="checkbox"> Voir les pièces, murs et baies ajustés en pixels</label>
         <p id="img-status" class="muted" role="status"></p>
         <ul id="img-diagnostics" class="warnings" hidden></ul>
+        <button type="button" id="img-open-review" class="secondary" hidden>Corriger les détections</button>
+        <fieldset id="img-review" hidden>
+          <legend>Corriger les détections sur l’image</legend>
+          <label for="img-target">Élément à corriger</label>
+          <select id="img-target"></select>
+          <div class="row">
+            <button type="button" id="img-draw">Tracer le rectangle</button>
+            <button type="button" class="secondary" id="img-remove">Écarter la détection</button>
+            <button type="button" class="secondary" id="img-undo">Annuler la dernière correction</button>
+          </div>
+          <p id="img-edits" class="muted" role="status"></p>
+        </fieldset>
 
         <label>Ou coller / charger un plan JSON commun</label>
         <textarea id="plan-json" rows="8" spellcheck="false"></textarea>

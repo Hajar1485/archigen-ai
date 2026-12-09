@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 from common.geometry_validation import validate_geometry
 from common.schema import Plan
 from plan_import import import_plan as import_cubicasa
+from plan_import.corrections import CorrectionError, Corrections
 from plan_import.preprocess import MAX_BYTES as MAX_IMAGE_BYTES
 from plan_import.worker import WorkerError
 from thermal import predict as thermal
@@ -155,7 +156,7 @@ def module_result(fn, source: str, *args, **kwargs):
             return error(502, "invalid_module_output", "Le module doit renvoyer un dictionnaire de plan.")
         if payload.get("source", source) != source:
             return error(502, "invalid_module_output", f"La sortie du module exige source={source}.")
-        sidecars = {"warnings", "analysis"} if kwargs.get("include_analysis") else {"warnings"}
+        sidecars = {"warnings", "analysis", "review"} if kwargs.get("include_analysis") else {"warnings"}
         document = {key: value for key, value in payload.items() if key not in sidecars}
         plan = Plan.model_validate({**document, "source": source})
     except ValidationError as exc:
@@ -171,6 +172,8 @@ def module_result(fn, source: str, *args, **kwargs):
         result["warnings"] = [str(w) for w in warnings][:20]
     if kwargs.get("include_analysis") and "analysis" in payload:
         result["analysis"] = payload["analysis"]
+        if "review" in payload:
+            result["review"] = payload["review"]
     return result
 
 
@@ -193,6 +196,7 @@ async def plan_import(
     y1: float | None = Form(None, ge=0, allow_inf_nan=False),
     x2: float | None = Form(None, ge=0, allow_inf_nan=False),
     y2: float | None = Form(None, ge=0, allow_inf_nan=False),
+    corrections: str | None = Form(None, max_length=8000),
 ):
     """Image de plan -> JSON commun (module Personne 2)."""
     if image.content_type not in {"image/png", "image/jpeg"}:
@@ -208,6 +212,8 @@ async def plan_import(
         return error(422, "incomplete_calibration", "Indiquez les deux points et la distance en mètres.")
     points = ((x1, y1), (x2, y2)) if x1 is not None else None
     if fn is not import_cubicasa:
+        if corrections is not None:
+            return error(422, "unsupported_correction", "Ce producteur ne prend pas en charge les corrections.")
         if points is not None:
             return error(422, "unsupported_calibration", "Ce producteur externe accepte uniquement la longueur de référence.")
         return await run_in_threadpool(module_result, fn, "imported", data, known_dimension_m)
@@ -216,11 +222,17 @@ async def plan_import(
 
     started = time.perf_counter()
     try:
+        edits = Corrections.model_validate_json(corrections) if corrections is not None else None
+    except ValidationError:
+        return error(422, "invalid_correction", "Corrections d’image invalides (quatre au maximum).")
+    try:
         return await run_in_threadpool(module_result, fn, "imported", data, known_dimension_m,
-                                       points=points, include_analysis=True)
+                                       points=points, include_analysis=True, corrections=edits)
     except Preview as exc:
-        return {"status": exc.status, "analysis": exc.analysis.model_dump(mode="json"),
+        return {"status": exc.status, "analysis": exc.analysis.model_dump(mode="json"), "review": exc.review,
                 "seconds": round(time.perf_counter() - started, 3)}
+    except CorrectionError as exc:
+        return error(422, "invalid_correction", str(exc))
     except WorkerError as exc:
         status = 422 if exc.code == "invalid_image" else 503
         return error(status, exc.code, str(exc))

@@ -5,15 +5,42 @@ from .worker import worker
 
 
 def import_plan(image: bytes, known_dimension_m: float | None,
-                *, points: tuple[Point, Point] | None = None, include_analysis: bool = False) -> dict:
-    from .conversion import convert
+                *, points: tuple[Point, Point] | None = None, include_analysis: bool = False,
+                corrections=None) -> dict:
+    from hashlib import sha256
+    from .conversion import Preview, convert
+    from .corrections import apply_edits, delivery_state, evidence_key, review_targets
+    from .optimizer import resolve
 
     analysis = worker.ask(image)
     reference = None if points is None or known_dimension_m is None else Reference(
         start=points[0], end=points[1], distance_m=known_dimension_m)
-    plan, warnings = convert(analysis, reference)
+    working = apply_edits(analysis, corrections) if corrections else analysis
+    topology = resolve(working)
+    review = {"state": delivery_state(working, topology.diagnostics, bool(corrections)),
+              "evidence_key": evidence_key(analysis)}
+    if include_analysis and review["state"] != "unsupported":
+        review["geometry"] = topology.pixel_preview()
+    if corrections:
+        review["edits"] = [edit.model_dump(exclude_none=True) for edit in corrections.edits]
+    if review["state"] == "correction_required" and not corrections:
+        review["targets"] = review_targets(analysis, topology)
+    try:
+        plan, warnings = convert(working, reference, topology=topology)
+    except Preview as exc:
+        issues = topology.diagnostics if exc.status == "calibration_required" else exc.analysis.diagnostics
+        if exc.status == "unsupported_geometry":
+            review["state"] = delivery_state(working, issues, bool(corrections))
+        exc.analysis = analysis.model_copy(update={"diagnostics": issues})
+        exc.review = review
+        raise
+    if corrections:
+        suffix = sha256(corrections.model_dump_json().encode()).hexdigest()[:12]
+        plan.plan_id = f"import-assisted-{analysis.image_sha256[:12]}-{suffix}"
+        warnings.insert(0, f"Reconstruction assistée avec {len(corrections.edits)} correction(s) explicite(s).")
     result = plan.model_dump(mode="json")
     result["warnings"] = warnings
     if include_analysis:
         result["analysis"] = analysis.model_dump(mode="json")
+        result["review"] = review
     return result

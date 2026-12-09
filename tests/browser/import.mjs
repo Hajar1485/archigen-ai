@@ -1,12 +1,12 @@
 // Genuine model smoke test. Start the API with a configured CV worker first.
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 
 const [image, ...values] = process.argv.slice(2);
 const [x1, y1, x2, y2, metres] = values.map(Number);
-if (!image || values.length !== 5 || !values.every(v => Number.isFinite(Number(v))) || metres <= 0)
-  throw new Error("Usage: node tests/browser/import.mjs image.png x1 y1 x2 y2 metres");
+if (!image || (values.length && (values.length !== 5 || !values.every(v => Number.isFinite(Number(v))) || metres <= 0)))
+  throw new Error("Usage: node tests/browser/import.mjs image.png [x1 y1 x2 y2 metres]");
 const baseURL = process.env.ARCHIGEN_URL ?? "http://127.0.0.1:8000";
 const output = process.env.ARCHIGEN_IMPORT_ARTIFACT_DIR ?? ".local-review/screenshots";
 await mkdir(output, {recursive: true});
@@ -14,7 +14,7 @@ const browser = await chromium.launch({headless: true,
   channel: process.env.BROWSER_CHANNEL ?? "msedge",
   executablePath: process.env.BROWSER_EXECUTABLE,
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]});
-try {
+async function checkImport() {
   const page = await browser.newPage({baseURL, viewport: {width: 1360, height: 1000}});
   const errorLogs = [];
   page.on("pageerror", error => errorLogs.push(error.message));
@@ -43,6 +43,43 @@ try {
   await page.waitForSelector("#img-overlay .detection");
   assert.equal(await page.locator("#plan-json").inputValue(), original);
   await stage.screenshot({path: output + "/cv-02-detections.png"});
+  await page.check("#img-fit");
+  assert.ok(await overlay.locator("rect").count());
+  await page.uncheck("#img-detections");
+  await stage.screenshot({path: output + "/cv-pixel-topology.png"});
+  if (!values.length) {
+    assert.equal(preview.review.state, "automatic");
+    assert.equal(preview.plan, undefined);
+    assert.equal(await page.locator("#plan-json").inputValue(), original);
+    assert.deepEqual(errorLogs, []);
+    console.log(JSON.stringify({image, state:preview.review.state, status:preview.status,
+      rooms:preview.review.geometry.rooms.length, walls:preview.review.geometry.walls.length,
+      openings:preview.review.geometry.openings.length}));
+    return;
+  }
+  await page.uncheck("#img-fit");
+  await page.check("#img-detections");
+  const editsFile = process.env.ARCHIGEN_IMPORT_EDITS;
+  if (editsFile) {
+    assert.equal(preview.review.state, "correction_required");
+    const {edits} = JSON.parse(await readFile(editsFile, "utf8"));
+    for (const edit of edits) {
+      await page.selectOption("#img-target", String(edit.target ?? edit.kind));
+      if (edit.action === "remove") {
+        await page.click("#img-remove");
+        continue;
+      }
+      await page.click("#img-draw");
+      await overlay.scrollIntoViewIfNeeded();
+      for (const point of edit.corners) {
+        const position = await overlay.evaluate((node, [x,y]) =>
+          new DOMPoint(x,y).matrixTransform(node.getScreenCTM()).toJSON(), point);
+        await page.mouse.click(position.x, position.y);
+      }
+    }
+    assert.equal(await overlay.locator(".scale-marker").count(), 0);
+    await stage.screenshot({path: output + "/cv-corrections.png"});
+  }
   for (const [x,y] of [[x1,y1],[x2,y2]]) {
     const coords = await overlay.evaluate((node, [px,py]) => {
       const rect = node.getBoundingClientRect();
@@ -67,6 +104,8 @@ try {
   if (process.env.ARCHIGEN_IMPORT_ARTIFACT_DIR)
     await writeFile(output + "/import-response.json", JSON.stringify(result, null, 2));
   assert.ok(result.plan, JSON.stringify(result.analysis?.diagnostics));
+  assert.equal(result.review.state, editsFile ? "assisted" : "automatic");
+  if (editsFile) assert.match(result.plan.plan_id, /^import-assisted-/);
   assert.equal(result.plan.source, "imported");
   assert.equal(result.plan.import_metadata.scale_status, "calibrated");
   await page.waitForFunction(id => JSON.parse(document.querySelector("#plan-json").value).plan_id === id, result.plan.plan_id);
@@ -99,6 +138,9 @@ try {
     previewSeconds:preview.seconds, inference:preview.analysis.inference_seconds,
     postprocess:preview.analysis.postprocess_seconds, memoryMiB:preview.analysis.peak_working_set_mib,
     seconds:result.seconds}));
+}
+try {
+  await checkImport();
 } finally {
   await browser.close();
 }

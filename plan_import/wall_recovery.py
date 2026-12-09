@@ -217,6 +217,11 @@ def refine_wall_geometry(prediction, analysis):
                                                   message="Segments de murs reliés selon le masque et les jonctions."))
                 selected = trial.model_copy(update={"diagnostics": diagnostics})
                 best = after
+            if best.errors:
+                changes = {i: wall for i, wall in enumerate(bridged)
+                           if wall.kind == "wall" and wall != selected.detections[i]}
+                if 0 < len(changes) <= 12:
+                    selected = selected.model_copy(update={"wall_alternatives": changes})
     return selected.model_copy(update={"postprocess_seconds": analysis.postprocess_seconds + perf_counter()-start})
 
 

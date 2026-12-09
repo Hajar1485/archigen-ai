@@ -56,6 +56,17 @@ class Topology:
     bays: list[Bay]
     diagnostics: list[Diagnostic]
 
+    def pixel_preview(self):
+        """Geometry in the EXIF-oriented input raster, including partial fits."""
+        def span(wall, lo, hi):
+            return [wall.point(lo), wall.point(hi)]
+
+        return {"rooms": [r.bounds for r in self.rooms],
+                "walls": [span(w, w.lo, w.hi) for w in self.walls],
+                "openings": [{"kind": b.kind, "points": span(self.walls[b.wall],
+                             self.walls[b.wall].lo+b.offset, self.walls[b.wall].lo+b.offset+b.width)}
+                             for b in self.bays]}
+
 
 def polygon(detection: Detection):
     return Polygon(detection.points, detection.holes)

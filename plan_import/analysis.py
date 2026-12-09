@@ -73,3 +73,5 @@ class ImageAnalysis(Record):
     peak_working_set_mib: float | None = Field(default=None, ge=0)
     selected_resolution: int | None = Field(default=None, gt=0)
     attempted_resolutions: list[int] = Field(default_factory=list, max_length=3)
+    # Optional replacements measured from the dense wall mask before it leaves the CV worker.
+    wall_alternatives: dict[int, Detection] = Field(default_factory=dict, max_length=12)
