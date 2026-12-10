@@ -1,5 +1,37 @@
 # CubiCasa5K fine-tuning pilot
 
+## Targeted opening recovery at `a1bba49`
+
+The final fitter now retries attachment after wall alignment when unresolved openings coincide with failed room fits. It separates a cell from a merged mask only when measured walls enclose a near-rectangular cell, one source mask covers it, and a uniquely supported opening needs its wall face. Each room used for placement must pass the normal room fitter. Remaining room-fit failures still block export. The retry must preserve accepted room bounds and opening geometry, reduce unresolved openings and keep the room error count at or below its original value. Exterior and interior attachment rules, duplicate handling, canonical validation and inference selection retain their existing criteria.
+
+The editor shows unresolved candidates and gives specific feedback for conflicting openings. After a wall edit, a debounced pixel check refits the walls and rechecks the original openings. The reviewer can also retain proposed enclosed rooms in one action while redrawing the rest of a merged detection.
+
+### Where the opening evidence went
+
+The decoded analyses were already cached. The corresponding selected-resolution tensors were absent, so two CPU forwards with the published weights regenerated them at 768 px for 11750 and 512 px for 11859. Replayed openings exactly matched the saved software detections. The per-opening trace compared probabilities, decoder output, filtering, raw wall bands, aligned wall bands, room contacts and final placement. Reference geometry was used in offline scoring and diagnostic comparisons.
+
+- **11750.** All six decoded doors and five decoded windows survived filtering and each had a unique geometric host after 24 wall bands became 13 aligned spans. Nine openings lacked the required fitted room contacts, including all six doors. The lower bedroom doorway had mean door probability 0.78 and won its class on 82% of the annotated span, yet no decoder polygon overlapped it. This is evidence of loss during polygon extraction. The manual draft added this doorway and its wall, alongside room corrections.
+- **11859.** The decoder produced one door and five windows. One window was filtered for insufficient continuous evidence. The four surviving windows had geometric host spans, but the fragmented enclosure classified those spans as interior and none had the required room contacts. Wall-only corrections restored the façade classification and one window attached. For six of nine annotated doors, the door class won on 0–3.5% of the annotated area. Two more openings had stronger evidence, winning on 51% and 58% of their area, while neither had an overlapping decoded door polygon. The remaining door was decoded. The evidence supports checking polygon extraction around strong door spans before deciding on any training change.
+
+### Measured outcome
+
+Each class gives **matched / predicted / reference** at IoU ≥ 0.50. Parent counts cover matched openings with known reference walls.
+
+| Case | Valid topology before → after | Rooms | Doors | Windows | Correct parents |
+|---|---|---|---|---|---|
+| 11750 automatic | No → no | 2/2/8 → 6/7/8 | 0/0/7 → 0/1/7 | 2/2/5 → 3/3/5 | 2/2 → 3/3 |
+| 11750 assisted | Yes → yes | 8/9/8 | 3/7/7 | 5/5/5 | 6/8 |
+| 11859 automatic | No → no | 1/1/9 | 1/1/9 | 0/0/3 | 0/1 |
+| 11859 assisted | No → no | 5/5/9 | 1/1/9 | 2/3/3 | 3/3 |
+
+Wall matches held at 6/13/16 for 11750 and at 15/30/27 automatic and 18/26/27 assisted for 11859. On 11750 the single new fitted door missed the benchmark overlap threshold. The browser produced the same assisted scores with 8 draw operations plus one retain action, versus 11 draws previously. Both drafts applied 11 geometry edits. With the other browser runs finished, replay and pixel checks took 5.16 s versus the earlier 7.39 s. A concurrent run took 16.08 s, so the action reduction is the stronger measurement. Actual reviewer time remains unmeasured. On 11859 an automatic pixel check replaced a manual validation click. The browser still required 17 edits and retained four geometry errors.
+
+The paired 20-plan development replay used the same adaptive selections on both passes. Topology remained 7/20 and automatic metric export 2/4. Door precision and recall remained 88.75% and 55.47%, and window precision and recall remained 93.67% and 71.84%. Attachment remained 127/145. Room and wall matches were unchanged. Median cached topology time was 0.107 s in the saved baseline and 0.144 s in this replay.
+
+All five protected browser imports reproduced their exact metric geometry. Assisted 8344 passed canonical export and both viewers, with an opening offset differing by 8.9 × 10⁻¹⁶ m from browser click rounding. Targeted images remained in the pixel review workflow and preserved the displayed metric plan. Application tests passed 169 with four skips, isolated CV tests passed 27 and JavaScript tests passed 17.
+
+The targeted repair saves drawing actions on one case. Broad automatic fidelity and routine delivery readiness remain unresolved. Evidence is in `.local-review/experiments/opening-attachment/`, including `dense-trace.txt`, `geometry-trace.txt`, `development.json`, `targeted-scores.json`, browser records and overlays.
+
 ## Repair workflow frozen at `05ab024`
 
 The editor now admits drafts with usable source evidence regardless of the number of correctable errors. It retains the original detections and explicit edits across failed checks. Source selection, wall endpoint adjustment, room splitting, opening placement, undo and pixel feedback are covered in the [French guide](cv-import-user-guide.md). The edit budget is 128 pending changes. The published model, automatic fitter, solver, calibration, completed geometry validation and viewers are unchanged.
