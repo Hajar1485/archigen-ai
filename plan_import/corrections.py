@@ -117,15 +117,18 @@ def review_targets(analysis, topology, opening_hints=None):
             continue
         if item.kind in ("door", "window"):
             ranked = opening_candidates(shape, topology.walls)
-            if attached_opening(ranked, topology.walls, topology.rooms) is None:
+            issue = topology.unresolved_openings.get(i)
+            if issue or attached_opening(ranked, topology.walls, topology.rooms) is None:
                 targets.append((0, i))
                 if opening_hints is not None:
-                    if not ranked:
+                    if issue == "overlapping_openings":
+                        hint = "Cette baie chevauche une autre baie. Vérifiez les jambages ou écartez le doublon."
+                    elif not ranked:
                         hint = "Aucun mur compatible. Vérifiez le mur et les extrémités de la baie."
                     else:
-                        index = ranked[0][1]
-                        sides = "côté intérieur" if topology.walls[index].exterior else "des deux côtés"
-                        hint = f"Mur candidat {index+1}. Vérifiez que la baie donne sur une pièce {sides} sur toute sa largeur."
+                        hosts = [f"{index+1} ({'façade' if topology.walls[index].exterior else 'cloison'})"
+                                 for cost, index, _, _ in ranked if cost-ranked[0][0] < .23]
+                        hint = f"Mur(s) candidat(s) {', '.join(hosts)}. Vérifiez les pièces desservies sur toute la largeur."
                     opening_hints[i] = hint
         elif item.kind == "room" and floor.intersection(shape).area < .78*shape.area:
             targets.append((1, i))

@@ -68,17 +68,31 @@ def test_metric_geometry_and_completed_profile(analysis, reference):
     assert len(warnings) == 2
 
 
-def test_global_fallback_combines_enclosed_cells_and_open_room_boundaries(analysis, reference):
+def test_global_fallback_combines_enclosed_cells_and_open_room_boundaries(monkeypatch, analysis, reference):
+    from plan_import import topology
     from plan_import.optimizer import resolve
 
     # One semantic floor crosses a real partition and occupies part of the adjacent cell.
     analysis.detections[5].points = [(55,55),(345,55),(345,125),(195,125),(195,245),(55,245)]
     analysis.detections[6] = rectangle("room",205,125,345,245,"bedroom")
+    # Exercise CP-SAT separately from the earlier bounded attachment retry.
+    monkeypatch.setattr(topology, "opening_room_regions", lambda *args: ([], {}))
     assert any(d.severity == "error" for d in reconstruct(analysis).diagnostics)
     topology = resolve(analysis)
     assert [d.code for d in topology.diagnostics] == ["global_fit"]
     plan, _ = convert(analysis, reference, topology=topology)
     assert len(plan.rooms) == 3 and len(plan.openings) == 3
+    assert not validate_geometry(plan, completed=True).errors
+
+
+def test_openings_recover_faces_in_measured_cells(analysis, reference):
+    analysis.detections[5].points = [(55,55),(345,55),(345,125),(195,125),(195,245),(55,245)]
+    analysis.detections[6] = rectangle("room",205,125,345,245,"bedroom")
+    fitted = reconstruct(analysis)
+    assert len(fitted.rooms) == 3 and len(fitted.bays) == 3
+    assert fitted.room_fragments == {5: [(55,55,195,245)]}
+    assert not fitted.unresolved_openings
+    plan, _ = convert(analysis, reference, topology=fitted)
     assert not validate_geometry(plan, completed=True).errors
 
 
@@ -115,6 +129,21 @@ def test_assisted_import_uses_original_evidence_and_preserves_metric_validation(
     assert upload(dict(form, corrections=json.dumps(edits))).status_code == 422
     edits["evidence_key"] = "0"*64
     assert upload(dict(form, corrections=json.dumps(edits))).json()["error"]["code"] == "invalid_correction"
+
+
+def test_wall_only_edit_reevaluates_existing_opening(monkeypatch, analysis):
+    analysis.detections.pop(4)
+    monkeypatch.setattr(worker, "ask", lambda _: analysis)
+    before = upload().json()
+    assert 7 in before["review"]["targets"]
+    assert "plan" not in before
+    edits = dict(evidence_key=before["review"]["evidence_key"], edits=[
+        dict(action="add", kind="wall", corners=[[195,55],[205,245]])])
+    draft = upload(dict(corrections=json.dumps(edits))).json()
+    assert draft["review"]["state"] == "assisted" and "plan" not in draft
+    assert len(draft["review"]["geometry"]["openings"]) == 3
+    scale = dict(x1=50, y1=50, x2=350, y2=50, known_dimension_m=6)
+    assert "plan" in upload(dict(scale, corrections=json.dumps(edits))).json()
 
 
 def test_blank_analysis_is_unsupported_even_without_metric_scale(monkeypatch, analysis):

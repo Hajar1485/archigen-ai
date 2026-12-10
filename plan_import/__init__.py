@@ -35,6 +35,7 @@ def import_plan(image: bytes, known_dimension_m: float | None,
         identifiers = original + added
         review["targets"] = [identifiers[i] for i in targets]
         review["opening_hints"] = {str(identifiers[i]): hint for i,hint in hints.items()}
+        review["room_fragments"] = {str(identifiers[i]): bounds for i, bounds in topology.room_fragments.items()}
     try:
         plan, warnings = convert(working, reference, topology=topology)
     except Preview as exc:

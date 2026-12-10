@@ -20,7 +20,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   let fileUrl, result, dimensions, points = [], cursor, revision = 0, busy = false;
   const reviewPanel = $("img-review"), target = $("img-target");
   let review, edits = [], drawing = false, firstCorner, manualReview = false, fittedEdits;
-  let fittedWalls;
+  let fittedWalls, wallCheck;
   let validatedPlan;
   let history = [];
   const parent = $("img-parent"), exportButton = $("img-export");
@@ -81,6 +81,11 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     if ([...target.options].some(o => o.value === previous)) target.value = previous;
     const selected = candidates.get(target.value);
     const kind = selected?.kind ?? target.value;
+    const fragments = showFit && review.room_fragments?.[target.value];
+    $("img-fragments-control").hidden = !fragments?.length;
+    $("img-fragments-label").textContent = fragments?.length
+      ? "Conserver les " + fragments.length + " pièces proposées en retraçant le reste" : "";
+    if (!fragments?.length || target.value !== previous) $("img-fragments").checked = false;
     const wallIndex = parent.value;
     parent.replaceChildren(new Option("Tracer librement", ""));
     if (fittedWalls === JSON.stringify(edits.filter(e => e.kind === "wall")))
@@ -90,8 +95,9 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     const limit = review.max_edits;
     const cost = selected?.edited ? 0 : 1;
     const full = edits.length + cost > limit;
+    const retain = $("img-fragments").checked ? fragments.length : 0;
     $("img-remove").disabled = full || !selected;
-    $("img-draw").disabled = full && !drawing;
+    $("img-draw").disabled = edits.length + cost + retain > limit && !drawing;
     $("img-extend").hidden = !selected || kind !== "wall";
     $("img-extend").disabled = full;
     for (const id of ["img-split-x", "img-split-y"]) {
@@ -119,7 +125,16 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       + (full ? "Limite atteinte. Annulez ou révisez une correction." : hint || "Sélection en rose, corrections en vert.");
   }
   function stopDrawing() { drawing = false; firstCorner = undefined; }
-  function record(action, corners, secondRoom) {
+
+  function scheduleWallCheck() {
+    clearTimeout(wallCheck);
+    if (fittedWalls === undefined || fittedWalls === JSON.stringify(edits.filter(e => e.kind === "wall"))) return;
+    wallCheck = setTimeout(() => {
+      if (!drawing && !busy) submit(true);
+    }, 900);
+  }
+
+  function record(action, corners, extraRooms = []) {
     history.push(edits);
     if (history.length > review.max_edits) history.shift();
     edits = [...edits];
@@ -133,11 +148,13 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       edits = edits.filter(e => e.target !== index);
       edits.push({action, target:index, kind:result.detections[index].kind, corners});
     } else edits.push({action:"add", kind:id, corners});
-    if (secondRoom) edits.push({action:"add", kind:"room", corners:secondRoom});
+    for (const corners of extraRooms) edits.push({action:"add", kind:"room", corners});
+    $("img-fragments").checked = false;
     invalidateExport();
     diagnostics([]);
     status.textContent = "Brouillon à vérifier. Le plan métrique affiché reste celui du dernier import validé.";
     stopDrawing(); refreshReview(); redraw();
+    scheduleWallCheck();
   }
   $("img-open-review").addEventListener("click", () => {
     if (busy) return;
@@ -145,8 +162,12 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     stopDrawing(); refreshReview(); redraw();
   });
   $("img-fit").addEventListener("change", redraw);
-  target.addEventListener("change", () => { parent.value = ""; stopDrawing(); refreshReview(); redraw(); });
-  parent.addEventListener("change", () => { stopDrawing(); refreshReview(); redraw(); });
+  target.addEventListener("change", () => {
+    parent.value = ""; $("img-fragments").checked = false;
+    stopDrawing(); refreshReview(); redraw(); scheduleWallCheck();
+  });
+  parent.addEventListener("change", () => { stopDrawing(); refreshReview(); redraw(); scheduleWallCheck(); });
+  $("img-fragments").addEventListener("change", () => { stopDrawing(); refreshReview(); redraw(); scheduleWallCheck(); });
   function startTool(tool) {
     firstCorner = undefined;
     drawing = tool;
@@ -156,7 +177,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     if (drawing) {
       overlay.focus({preventScroll: true});
       overlay.scrollIntoView({block:"center"});
-    }
+    } else scheduleWallCheck();
   }
   $("img-draw").addEventListener("click", () => startTool(drawing ? false : "rectangle"));
   $("img-pick").addEventListener("click", () => startTool(drawing === "pick" ? false : "pick"));
@@ -172,6 +193,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     diagnostics([]);
     stopDrawing(); refreshReview(); redraw();
     invalidateExport();
+    scheduleWallCheck();
   });
 
   function redraw() {
@@ -211,6 +233,12 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       for (const wall of review.geometry.walls) line(wall, "#223879", 2);
       for (const bay of review.geometry.openings) line(bay.points, bay.kind === "door" ? "#d56912" : "#0099cf", 4);
     }
+    if (!reviewPanel.hidden && $("img-fragments").checked) {
+      for (const [x,y,xx,yy] of review.room_fragments[target.value]) {
+        overlay.append(shape("rect", {x,y,width:xx-x,height:yy-y,fill:"none",stroke:"#008348",
+          "stroke-width":"3","vector-effect":"non-scaling-stroke"}));
+      }
+    }
     const radius = Math.max(width, height) / 105;
     if (!reviewPanel.hidden && parent.value) {
       const [[x1,y1],[x2,y2]] = review.geometry.walls[Number(parent.value)];
@@ -240,7 +268,9 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       }
       target.value = ids[(ids.indexOf(target.value) + 1) % ids.length];
       parent.value = "";
+      $("img-fragments").checked = false;
       stopDrawing(); refreshReview(); redraw();
+      scheduleWallCheck();
       return;
     }
     if (drawing === "extend" || drawing === "splitX" || drawing === "splitY") {
@@ -260,7 +290,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
         const axis = drawing === "splitX" ? 0 : 1;
         const end = [...high], start = [...low];
         end[axis] = start[axis] = point[axis];
-        record("replace", [low,end], [start,high]);
+        record("replace", [low,end], [[start,high]]);
       }
       return;
     }
@@ -288,7 +318,15 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
         $("img-tool-help").textContent = "Zone vide. Choisissez un autre second point.";
         return;
       }
-      record("replace", corners);
+      const fragments = $("img-fragments").checked ? review.room_fragments[target.value] : [];
+      const [a, b] = corners;
+      if (fragments.some(([x,y,xx,yy]) =>
+        Math.min(xx, Math.max(a[0], b[0])) > Math.max(x, Math.min(a[0], b[0])) &&
+        Math.min(yy, Math.max(a[1], b[1])) > Math.max(y, Math.min(a[1], b[1])))) {
+        $("img-tool-help").textContent = "Le tracé recouvre une pièce conservée. Choisissez un autre coin.";
+        return;
+      }
+      record("replace", corners, fragments.map(([x,y,xx,yy]) => [[x,y],[xx,yy]]));
       return;
     }
     if (points.length === 2) points = [];
@@ -312,6 +350,8 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   }
 
   input.addEventListener("change", () => {
+    clearTimeout(wallCheck);
+    fittedWalls = undefined;
     revision++;
     invalidateExport();
     result = null;
@@ -350,7 +390,10 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   overlay.addEventListener("keydown", event => {
     if (!dimensions || busy) return;
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-    if (event.key === "Escape" && drawing) { stopDrawing(); refreshReview(); redraw(); return; }
+    if (event.key === "Escape" && drawing) {
+      stopDrawing(); refreshReview(); redraw(); scheduleWallCheck();
+      return;
+    }
     if (!directions[event.key] && event.key !== "Enter") return;
     event.preventDefault();
     cursor ??= dimensions.map(length => length / 2);
@@ -379,6 +422,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   $("img-check").addEventListener("click", () => submit(true));
   async function submit(previewOnly) {
     if (busy) return;
+    clearTimeout(wallCheck);
     showError("");
     const file = input.files[0];
     if (!file) return showError("Choisissez d'abord une image de plan.");

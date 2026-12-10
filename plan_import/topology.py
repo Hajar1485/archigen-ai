@@ -55,6 +55,8 @@ class Topology:
     rooms: list[RoomFit]
     bays: list[Bay]
     diagnostics: list[Diagnostic]
+    unresolved_openings: dict[int, str] = field(default_factory=dict)
+    room_fragments: dict[int, list[tuple[float, float, float, float]]] = field(default_factory=dict)
 
     def pixel_preview(self):
         """Geometry in the EXIF-oriented input raster, including partial fits."""
@@ -435,12 +437,25 @@ def wall_parts(axes, shell, outside, rooms, bays, railings=()):
     return parts, accessory_n
 
 
-def contact_axes(wall, room):
-    lo, hi, near, far = wall.span(room.bounds)
+def face_contact(wall, bounds):
+    lo, hi, near, far = wall.span(bounds)
     left = abs(far - (wall.line - wall.thickness / 2)) < 1e-5
     right = abs(near - (wall.line + wall.thickness / 2)) < 1e-5
     if (left or right) and min(hi, wall.hi) > max(lo, wall.lo):
         return lo, hi
+    return None
+
+
+def contact_axes(wall, room):
+    return face_contact(wall, room.bounds)
+
+
+def opening_span(lo, hi, wall, spans):
+    """Intersect the whole aperture with every required wall-face contact."""
+    start = max(lo, *(span[0] for span in spans))
+    end = min(hi, *(span[1] for span in spans))
+    if start < end and (hi-lo)-(end-start) <= min(.10*(hi-lo), .35*wall.thickness):
+        return start, end
     return None
 
 
@@ -489,12 +504,61 @@ def attached_opening(ranked, walls, rooms):
                 sides[int(near > wall.line)].append((room.id, span))
         groups = [[candidate] for side in sides for candidate in side] if wall.exterior else product(*sides)
         for group in groups:
-            start = max(lo, *(span[0] for _, span in group))
-            end = min(hi, *(span[1] for _, span in group))
-            lost = (hi-lo)-(end-start)
-            if start < end and lost <= min(.10*(hi-lo), .35*wall.thickness):
-                matches.append((index, start, end, [room for room, _ in group]))
+            span = opening_span(lo, hi, wall, [span for _, span in group])
+            if span is not None:
+                matches.append((index, *span, [room for room, _ in group]))
     return matches[0] if len(matches) == 1 else None
+
+
+def opening_room_regions(detections, cells, walls, ranks, solid):
+    """Recover room faces from rectangular wall cells claimed by one room mask."""
+    apertures = [ranked[0][1:] for ranked in ranks if len(ranked) == 1]
+    if not apertures or len(detections) > 24 or len(cells) > 80:
+        return [], {}
+    claimed = {}
+    for cell in cells:
+        if cell.area < .98 * box(*cell.bounds).area:
+            continue
+        owners = [(i, shape.intersection(cell)) for i, (_, shape) in enumerate(detections)]
+        owners = [(i, part) for i, part in owners if part.area >= .65 * cell.area]
+        if len(owners) != 1:
+            continue
+        i, part = owners[0]
+        if part.geom_type != "Polygon" or part.area < .90 * cell.area:
+            continue
+        if any((span := face_contact(walls[w], cell.bounds))
+               and opening_span(lo, hi, walls[w], [span]) for w, lo, hi in apertures):
+            claimed.setdefault(i, []).append((cell, part))
+    regions = []
+    fragments = {}
+    for i, (item, shape) in enumerate(detections):
+        parts = claimed.get(i, ())
+        free = shape.difference(solid)
+        remainder = free.difference(unary_union([cell for cell, _ in parts])) if parts else free
+        if not parts or remainder.area < .08 * free.area:
+            regions.append((item, shape))
+            continue
+        if remainder.geom_type != "Polygon" or any(part.area < .08 * free.area for _, part in parts):
+            regions.append((item, shape))
+            continue
+        fragments[i] = [f"room-{j}" for j in range(len(regions)+1, len(regions)+len(parts)+1)]
+        regions.extend((item, part) for _, part in parts)
+        regions.append((item, remainder))
+    return regions, fragments
+
+
+def place_openings(detected_bays, axes, rooms, ranks):
+    bays, issues = [], {}
+    for (source, item, _), ranked in zip(detected_bays, ranks, strict=True):
+        match = attached_opening(ranked, axes, rooms)
+        if match is None:
+            issues[source] = "opening_adjacency" if ranked else "ambiguous_opening"
+            continue
+        index, lo, hi, refs = match
+        wall = axes[index]
+        if not append_bay(bays, Bay(item.kind, index, lo-wall.lo, hi-lo, refs), wall.thickness):
+            issues[source] = "overlapping_openings"
+    return bays, issues
 
 
 def align_open_zone_seams(rooms, evidence_by_id, axes, ranks):
@@ -640,14 +704,15 @@ def fit_rooms(regions, axes, shell, solid, apertures, ranks):
     return rooms, evidence, diagnostics
 
 
-def reconstruct(analysis: ImageAnalysis) -> Topology:
+def reconstruct(analysis: ImageAnalysis, *, recover_opening_faces: bool = True) -> Topology:
     diagnostics = list(analysis.diagnostics)
 
     def issue(code, message):
         diagnostics.append(Diagnostic(code=code, message=message))
 
     detected_rooms, detected_bays, outdoor_shapes, railings, axes = [], [], [], [], []
-    for item in analysis.detections:
+    room_sources = []
+    for index, item in enumerate(analysis.detections):
         if item.kind in ("outside", "railing"):
             outside = polygon(item)
             if outside.is_valid and item.score >= .50:
@@ -666,11 +731,13 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
                 axes.append(axis)
         elif item.kind == "room":
             detected_rooms.append((item, shape))
+            room_sources.append(index)
         else:
-            detected_bays.append((item, shape))
+            detected_bays.append((index, item, shape))
 
+    bay_shapes = [(item, shape) for _, item, shape in detected_bays]
     junctions = [j.point for j in analysis.junctions if j.channel < 13]
-    axes = merge_axes(axes, [p for _, p in detected_bays], junctions)
+    axes = merge_axes(axes, [p for _, p in bay_shapes], junctions)
     join_axes(axes)
     axes = [w for w in axes if w.hi > w.lo]
     if not axes or not detected_rooms:
@@ -684,21 +751,45 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
         issue("unsupported_envelope", "Enveloppe unique fermée non vérifiée. Vérifiez les murs ou isolez un seul niveau.")
 
     outside = unary_union(outdoor_shapes) if outdoor_shapes else None
-    axes, accessory_n = wall_parts(axes, shell, outside, detected_rooms, detected_bays, railings)
+    axes, accessory_n = wall_parts(axes, shell, outside, detected_rooms, bay_shapes, railings)
     if accessory_n:
         diagnostics.append(Diagnostic(code="outdoor_wall_fragment", severity="warning",
                                       message=f"{accessory_n} segment(s) extérieur(s) hors du bâtiment."))
     free_cells, solid = clear_cells(cells, axes)
     room_regions = separate_rooms(detected_rooms, free_cells, solid)
-    aperture_ranks = [opening_candidates(shape, axes) for _, shape in detected_bays]
+    aperture_ranks = [opening_candidates(shape, axes) for _, shape in bay_shapes]
     apertures = [(axes[index], lo, hi) for ranked in aperture_ranks
                  if ranked and (len(ranked) == 1 or ranked[1][0] - ranked[0][0] >= .23)
                  for _, index, lo, hi in ranked[:1]]
 
     rooms, evidence_by_id, room_issues = fit_rooms(room_regions, axes, shell, solid, apertures, aperture_ranks)
-    diagnostics.extend(room_issues)
-
     align_open_zone_seams(rooms, evidence_by_id, axes, aperture_ranks)
+    bays, opening_issues = place_openings(detected_bays, axes, rooms, aperture_ranks)
+
+    room_fragments = {}
+    if recover_opening_faces and opening_issues and any(d.severity == "error" for d in room_issues):
+        regions, fragments = opening_room_regions(detected_rooms, free_cells, axes, aperture_ranks, solid)
+        if fragments:
+            fitted, evidence, fit_issues = fit_rooms(regions, axes, shell, solid, apertures, aperture_ranks)
+            align_open_zone_seams(fitted, evidence, axes, aperture_ranks)
+            recovered, pending = place_openings(detected_bays, axes, fitted, aperture_ranks)
+
+            def geometry(placed, floor):
+                bounds = {room.id: room.bounds for room in floor}
+                return {(bay.kind, bay.wall, bay.offset, bay.width, tuple(bounds[r] for r in bay.rooms))
+                        for bay in placed}
+
+            if (len(recovered) > len(bays) and pending.keys() <= opening_issues.keys()
+                    and sum(d.severity == "error" for d in fit_issues)
+                    <= sum(d.severity == "error" for d in room_issues)
+                    and {r.bounds for r in rooms} <= {r.bounds for r in fitted}
+                    and geometry(bays, rooms) <= geometry(recovered, fitted)):
+                rooms, room_issues, bays, opening_issues = fitted, fit_issues, recovered, pending
+                for source, identifiers in fragments.items():
+                    bounds = [r.bounds for r in fitted if r.id in identifiers]
+                    if bounds:
+                        room_fragments[room_sources[source]] = bounds
+    diagnostics.extend(room_issues)
 
     for wall in axes:
         wall.rooms = [room.id for room in rooms if contact_axes(wall, room) is not None]
@@ -709,20 +800,14 @@ def reconstruct(analysis: ImageAnalysis) -> Topology:
         if not any(shell.covers(Point(p)) for p in sides):
             issue("unconnected_wall", "Un mur est isolé hors de l'enveloppe détectée.")
 
-    bays = []
-    for (item, _), ranked in zip(detected_bays, aperture_ranks, strict=True):
-        association = attached_opening(ranked, axes, rooms)
-        if association is None:
-            if not ranked:
-                issue("ambiguous_opening", f"Baie {item.kind} : aucun mur compatible.")
-            else:
-                issue("opening_adjacency", f"Baie {item.kind} : mur ou pièces desservies incertains.")
-            continue
-        index, lo, hi, refs = association
-        wall = axes[index]
-        offset, width = lo - wall.lo, hi - lo
-        if not append_bay(bays, Bay(item.kind, index, offset, width, refs), wall.thickness):
-            issue("overlapping_openings", "Deux baies détectées se recouvrent sur un mur.")
+    for source, code in opening_issues.items():
+        kind = analysis.detections[source].kind
+        message = {
+            "ambiguous_opening": f"Baie {kind} : aucun mur compatible.",
+            "opening_adjacency": f"Baie {kind} : mur ou pièces desservies incertains.",
+            "overlapping_openings": "Deux baies détectées se recouvrent sur un mur.",
+        }
+        issue(code, message[code])
     if not any(b.kind == "door" and axes[b.wall].exterior for b in bays):
         issue("no_entrance", "Aucune porte d'entrée identifiable sur les façades détectées.")
-    return Topology(axes, rooms, bays, diagnostics)
+    return Topology(axes, rooms, bays, diagnostics, opening_issues, room_fragments)

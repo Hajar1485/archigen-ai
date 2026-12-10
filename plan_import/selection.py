@@ -33,7 +33,9 @@ class CandidateQuality:
 
 
 def quality(analysis):
-    topology = reconstruct(analysis)
+    # Keep inference and wall-mask selection independent of the final
+    # opening-recovery pass used by the importer.
+    topology = reconstruct(analysis, recover_opening_faces=False)
     errors = sum(d.severity == "error" for d in topology.diagnostics)
     rooms = unary_union([box(*r.bounds) for r in topology.rooms])
     walls = [LineString([w.point(w.lo), w.point(w.hi)]) for w in topology.walls]
