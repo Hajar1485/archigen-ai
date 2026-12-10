@@ -20,6 +20,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   let fileUrl, result, dimensions, points = [], cursor, revision = 0, busy = false;
   const reviewPanel = $("img-review"), target = $("img-target");
   let review, edits = [], drawing = false, firstCorner, manualReview = false, fittedEdits;
+  let fittedWalls;
   let validatedPlan;
   let history = [];
   const parent = $("img-parent"), exportButton = $("img-export");
@@ -39,7 +40,23 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     return [[x,y],[xx,y],[xx,yy],[x,yy]];
   }
 
+  function visibleCandidates() {
+    const candidates = new Map();
+    result.detections.forEach((d, i) => {
+      const edit = edits.find(e => e.target === i);
+      if (edit?.action !== "remove") candidates.set(String(i), edit
+        ? {...d, points: editRectangle(edit.corners), holes: [], edited: true} : d);
+    });
+    edits.forEach((edit, i) => {
+      if (edit.action === "add") candidates.set("added-" + i,
+        {kind: edit.kind, points: editRectangle(edit.corners), holes: [], edited: true});
+    });
+    return candidates;
+  }
+
   function refreshReview() {
+    const help = $("img-tool-help");
+    help.hidden = !drawing;
     const accepted = ["automatic", "assisted"].includes(review?.state);
     $("img-open-review").hidden = !result || !accepted || !!edits.length;
     $("img-open-review").textContent = manualReview ? "Fermer les corrections" : "Corriger les détections";
@@ -50,45 +67,61 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     const previous = target.value;
     target.replaceChildren();
     if (reviewPanel.hidden) return;
-    const flagged = new Set(review?.targets ?? []);
-    for (const i of new Set([...flagged, ...result.detections.keys()])) {
-      const d = result.detections[i];
-      if (["room", "wall", "door", "window"].includes(d.kind) && !edits.some(e => e.target === i && e.action === "remove")) {
-        const prefix = flagged.has(i) ? "À vérifier · " : "";
-        target.add(new Option(`${prefix}${labels[d.kind]} ${i+1} · ${d.label}`, String(i)));
-      }
+    const candidates = visibleCandidates();
+    const flagged = new Set(showFit ? review.targets?.map(String) : []);
+    for (const id of new Set([...flagged, ...candidates.keys()])) {
+      const d = candidates.get(id);
+      if (!d || !["room", "wall", "door", "window"].includes(d.kind)) continue;
+      const prefix = flagged.has(id) ? "À vérifier · " : "";
+      const name = id.startsWith("added-") ? "Ajout · " + labels[d.kind] + " " + (Number(id.slice(6))+1)
+        : labels[d.kind] + " " + (Number(id)+1) + " · " + d.label;
+      target.add(new Option(prefix + name, id));
     }
-    edits.forEach((e,i) => {
-      if (e.action === "add") target.add(new Option("Ajout · " + labels[e.kind] + " " + (i+1), "added-" + i));
-    });
     for (const kind of ["wall","room","door","window"]) target.add(new Option("Ajouter · " + labels[kind], kind));
     if ([...target.options].some(o => o.value === previous)) target.value = previous;
-    const added = target.value.startsWith("added-");
-    const kind = added ? edits[Number(target.value.slice(6))].kind : result.detections[target.value]?.kind ?? target.value;
+    const selected = candidates.get(target.value);
+    const kind = selected?.kind ?? target.value;
     const wallIndex = parent.value;
     parent.replaceChildren(new Option("Tracer librement", ""));
-    if (!edits.some(e => e.kind === "wall") || showFit)
+    if (fittedWalls === JSON.stringify(edits.filter(e => e.kind === "wall")))
       review?.geometry?.walls.forEach((_, i) => parent.add(new Option("Mur " + (i+1), String(i))));
     $("img-parent-control").hidden = !["window", "door"].includes(kind) || parent.length < 2;
     if (!$("img-parent-control").hidden && [...parent.options].some(o => o.value === wallIndex)) parent.value = wallIndex;
-    const full = edits.length >= 32 && !added && !edits.some(e => String(e.target) === target.value);
-    $("img-remove").disabled = full || (!added && !/^\d+$/.test(target.value));
-    $("img-draw").disabled = full;
+    const limit = review.max_edits;
+    const cost = selected?.edited ? 0 : 1;
+    const full = edits.length + cost > limit;
+    $("img-remove").disabled = full || !selected;
+    $("img-draw").disabled = full && !drawing;
+    $("img-extend").hidden = !selected || kind !== "wall";
+    $("img-extend").disabled = full;
+    for (const id of ["img-split-x", "img-split-y"]) {
+      $(id).hidden = !selected || kind !== "room";
+      $(id).disabled = edits.length + cost + 1 > limit;
+    }
     $("img-undo").disabled = !history.length;
-    $("img-draw").textContent = drawing ? "Annuler le tracé" : "Tracer le rectangle";
-    $("img-edits").textContent = drawing ? (parent.value ? "Marquez les deux extrémités de la baie sur le mur surligné." : "Marquez deux coins opposés de la zone visible sur le plan.")
-      : edits.length ? edits.map(e => {
-          const op = {add:"Ajout", replace:"Tracé", remove:"Retrait"}[e.action];
-          return `${op} · ${labels[e.kind]} ${e.target === undefined ? "" : e.target+1}`;
-        }).join(" / ") + ` (${edits.length}/32). Relancez l’import pour valider.`
-        : "Sélectionnez un élément pour le repérer sur le plan. Pour une baie, tracez son emprise dans le mur.";
-    if (!drawing && fittedEdits === JSON.stringify(edits) && review?.opening_hints?.[target.value])
-      $("img-edits").textContent += " " + review.opening_hints[target.value];
+    $("img-draw").textContent = drawing ? "Annuler le tracé" : parent.value ? "Placer la baie" : "Tracer le rectangle";
+    const errors = result.diagnostics.filter(item => item.severity === "error").length;
+    $("img-review-title").textContent = accepted && showFit ? "Vérification du plan" : "Réparation · export bloqué";
+    $("img-guidance").textContent = !showFit ? "Brouillon modifié. Vérifiez en pixels pour actualiser les erreurs et les murs disponibles."
+      : accepted ? "Comparez le tracé à l’image. Vérifiez aussi les pièces et les baies manquantes."
+      : errors + " erreur(s). Fermez les murs, ajustez les pièces, puis rattachez les baies. Vérifiez les pointillés orange.";
+    const instructions = {
+      pick: "Cliquez sur un élément. Réactivez la sélection au même endroit pour parcourir les éléments superposés.",
+      extend: "Cliquez sur la jonction souhaitée. Le bout le plus proche se déplace sur l’axe du mur.",
+      splitX: "Cliquez dans la pièce à la position de la séparation verticale. Aucun mur ne sera ajouté.",
+      splitY: "Cliquez dans la pièce à la position de la séparation horizontale. Aucun mur ne sera ajouté.",
+      rectangle: parent.value ? "Marquez les deux extrémités de la baie sur le mur surligné."
+        : "Marquez deux coins opposés de la zone visible sur le plan."
+    };
+    const hint = showFit && review.opening_hints?.[target.value];
+    help.textContent = instructions[drawing] || "";
+    $("img-edits").textContent = edits.length + "/" + limit + " corrections. "
+      + (full ? "Limite atteinte. Annulez ou révisez une correction." : hint || "Sélection en rose, corrections en vert.");
   }
   function stopDrawing() { drawing = false; firstCorner = undefined; }
-  function record(action, corners) {
+  function record(action, corners, secondRoom) {
     history.push(edits);
-    if (history.length > 64) history.shift();
+    if (history.length > review.max_edits) history.shift();
     edits = [...edits];
     const id = target.value;
     if (id.startsWith("added-")) {
@@ -100,7 +133,11 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       edits = edits.filter(e => e.target !== index);
       edits.push({action, target:index, kind:result.detections[index].kind, corners});
     } else edits.push({action:"add", kind:id, corners});
-    invalidateExport(); stopDrawing(); refreshReview(); redraw();
+    if (secondRoom) edits.push({action:"add", kind:"room", corners:secondRoom});
+    invalidateExport();
+    diagnostics([]);
+    status.textContent = "Brouillon à vérifier. Le plan métrique affiché reste celui du dernier import validé.";
+    stopDrawing(); refreshReview(); redraw();
   }
   $("img-open-review").addEventListener("click", () => {
     if (busy) return;
@@ -110,18 +147,30 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   $("img-fit").addEventListener("change", redraw);
   target.addEventListener("change", () => { parent.value = ""; stopDrawing(); refreshReview(); redraw(); });
   parent.addEventListener("change", () => { stopDrawing(); refreshReview(); redraw(); });
-  $("img-draw").addEventListener("click", () => {
+  function startTool(tool) {
     firstCorner = undefined;
-    drawing = !drawing;
-    invalidateExport(); showDetections.checked = true;
+    drawing = tool;
+    if (tool && tool !== "pick") invalidateExport();
+    showDetections.checked = true;
     refreshReview(); redraw();
-    if (drawing) overlay.focus({preventScroll: true});
-  });
+    if (drawing) {
+      overlay.focus({preventScroll: true});
+      overlay.scrollIntoView({block:"center"});
+    }
+  }
+  $("img-draw").addEventListener("click", () => startTool(drawing ? false : "rectangle"));
+  $("img-pick").addEventListener("click", () => startTool(drawing === "pick" ? false : "pick"));
+  $("img-extend").addEventListener("click", () => startTool("extend"));
+  $("img-split-x").addEventListener("click", () => startTool("splitX"));
+  $("img-split-y").addEventListener("click", () => startTool("splitY"));
   $("img-remove").addEventListener("click", () => {
     record("remove");
   });
   $("img-undo").addEventListener("click", () => {
-    edits = history.pop(); stopDrawing(); refreshReview(); redraw();
+    edits = history.pop();
+    status.textContent = "Correction annulée. Vérifiez le brouillon en pixels.";
+    diagnostics([]);
+    stopDrawing(); refreshReview(); redraw();
     invalidateExport();
   });
 
@@ -131,19 +180,14 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     const [width, height] = dimensions;
     overlay.setAttribute("viewBox", `0 0 ${width} ${height}`);
     if (result && showDetections.checked) {
-      const displayed = result.detections.map((d, i) => {
-        const edit = edits.find(e => e.target === i);
-        if (edit?.action === "remove") return null;
-        return { ...d, ...(edit ? {points: editRectangle(edit.corners), holes: []} : {}), index: i, edited: !!edit };
-      });
-      edits.forEach((edit,i) => {
-        if (edit.action === "add") displayed.push({kind: edit.kind, points: editRectangle(edit.corners), holes: [], edited: true, index:"added-"+i});
-      });
-      for (const candidate of displayed.filter(Boolean)) {
+      const flagged = new Set(fittedEdits === JSON.stringify(edits) ? review?.targets?.map(String) : []);
+      for (const [id, candidate] of visibleCandidates()) {
         const path = shape("path", { d: [candidate.points, ...candidate.holes].map(polygonPath).join(" "),
           class: `detection detection-${candidate.kind}`, "fill-rule": "evenodd", "vector-effect": "non-scaling-stroke" });
-        if (!reviewPanel.hidden && (candidate.edited || String(candidate.index) === target.value)) {
-          path.style.stroke = String(candidate.index) === target.value ? "#c00087" : "#008348";
+        path.dataset.id = id;
+        if (flagged.has(id)) path.classList.add("uncertain");
+        if (!reviewPanel.hidden && (candidate.edited || id === target.value)) {
+          path.style.stroke = id === target.value ? "#c00087" : "#008348";
           path.style.strokeWidth = "3";
         }
         const title = shape("title", {});
@@ -185,8 +229,48 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   }
 
   function selectPoint(point) {
+    if (drawing === "pick") {
+      const local = new DOMPoint(...point);
+      const ids = [...overlay.querySelectorAll("path[data-id]")].filter(path =>
+        (path.isPointInFill(local) || path.isPointInStroke(local)) &&
+        [...target.options].some(o => o.value === path.dataset.id)).map(path => path.dataset.id);
+      if (!ids.length) {
+        $("img-tool-help").textContent = "Aucun élément ici. Réessayez ou annulez le tracé.";
+        return;
+      }
+      target.value = ids[(ids.indexOf(target.value) + 1) % ids.length];
+      parent.value = "";
+      stopDrawing(); refreshReview(); redraw();
+      return;
+    }
+    if (drawing === "extend" || drawing === "splitX" || drawing === "splitY") {
+      const pts = visibleCandidates().get(target.value).points;
+      const low = [0,1].map(i => Math.min(...pts.map(p => p[i])));
+      const high = [0,1].map(i => Math.max(...pts.map(p => p[i])));
+      if (drawing === "extend") {
+        const axis = high[0]-low[0] >= high[1]-low[1] ? 0 : 1;
+        const end = point[axis] < (high[axis]+low[axis])/2 ? low : high;
+        end[axis] = point[axis];
+        record("replace", [low, high]);
+      } else {
+        if (point.some((v,i) => v <= low[i] || v >= high[i])) {
+          $("img-tool-help").textContent = "Cliquez à l’intérieur de la pièce à diviser.";
+          return;
+        }
+        const axis = drawing === "splitX" ? 0 : 1;
+        const end = [...high], start = [...low];
+        end[axis] = start[axis] = point[axis];
+        record("replace", [low,end], [start,high]);
+      }
+      return;
+    }
     if (drawing) {
-      if (!firstCorner) { firstCorner = point; redraw(); return; }
+      if (!firstCorner) {
+        firstCorner = point;
+        $("img-tool-help").textContent = parent.value ? "Marquez la seconde extrémité." : "Marquez le coin opposé.";
+        redraw();
+        return;
+      }
       let corners = [firstCorner,point];
       if (parent.value) {
         const i = Number(parent.value), [a,b] = review.geometry.walls[i];
@@ -195,12 +279,15 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
         if (corners.some(p => Math.abs(p[across]-a[across]) > 2*half ||
             p[along] < Math.min(a[along],b[along]) || p[along] > Math.max(a[along],b[along]))) {
           firstCorner = undefined; redraw();
-          $("img-edits").textContent = "Les deux extrémités doivent se trouver sur le mur choisi. Recommencez le tracé.";
+          $("img-tool-help").textContent = "Les deux extrémités doivent se trouver sur le mur choisi. Recommencez le tracé.";
           return;
         }
         corners = corners.map((p,j) => { const q = [...p]; q[across] = a[across]+(j ? half : -half); return q; });
       }
-      if (corners[0].some((v,i) => v === corners[1][i])) return;
+      if (corners[0].some((v,i) => v === corners[1][i])) {
+        $("img-tool-help").textContent = "Zone vide. Choisissez un autre second point.";
+        return;
+      }
       record("replace", corners);
       return;
     }
@@ -214,9 +301,11 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   }
 
   function diagnostics(items) {
-    $("img-diagnostics").replaceChildren(...items.map(item => {
+    const counts = new Map();
+    for (const item of items) counts.set(item.message, (counts.get(item.message) ?? 0) + 1);
+    $("img-diagnostics").replaceChildren(...[...counts].map(([message, count]) => {
       const li = document.createElement("li");
-      li.textContent = item.message;
+      li.textContent = count > 1 ? count + " × " + message : message;
       return li;
     }));
     $("img-diagnostics").hidden = !items.length;
@@ -261,6 +350,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   overlay.addEventListener("keydown", event => {
     if (!dimensions || busy) return;
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (event.key === "Escape" && drawing) { stopDrawing(); refreshReview(); redraw(); return; }
     if (!directions[event.key] && event.key !== "Enter") return;
     event.preventDefault();
     cursor ??= dimensions.map(length => length / 2);
@@ -318,7 +408,9 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       if (request !== revision) return;
       result = response.analysis;
       review = response.review;
+      parent.value = "";
       fittedEdits = JSON.stringify(edits);
+      fittedWalls = JSON.stringify(edits.filter(e => e.kind === "wall"));
       refreshReview();
       if (previewOnly && review?.geometry) $("img-fit").checked = true;
       if (result) {
@@ -327,12 +419,15 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
           points = [];
           status.textContent = "Le repère de l'aperçu diffère de celui du serveur. Vérifiez l'image orientée.";
           result = null;
+          refreshReview();
+          redraw();
           return;
         }
         diagnostics(result.diagnostics);
         redraw();
       }
-      if (response.plan && previous === getPlan()) {
+      const accepted = !review || ["automatic", "assisted"].includes(review.state);
+      if (response.plan && accepted && previous === getPlan()) {
         setPlan(response.plan);
         validatedPlan = getPlan(); exportButton.hidden = false;
         showWarnings(response.warnings);
@@ -343,7 +438,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       } else {
         status.textContent = response.status === "invalid_calibration" ? "Corrigez la référence de calibration."
           : review?.state === "unsupported" ? "Les indices sont insuffisants pour cet import. Vérifiez la lisibilité et isolez un seul niveau."
-          : review?.state === "correction_required" ? "Vérifiez les détections signalées sur l’image, puis relancez l’import."
+          : review?.state === "correction_required" ? "Réparation en cours. Corrigez les erreurs sur l’image avant l’export."
           : previewOnly ? "Ajustement vérifié en pixels. Contrôlez la superposition puis confirmez l’import avec une cote."
           : response.status === "calibration_required"
           ? "Analyse en pixels prête. Sélectionnez deux points et indiquez leur distance."

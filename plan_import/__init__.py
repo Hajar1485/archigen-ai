@@ -9,16 +9,19 @@ def import_plan(image: bytes, known_dimension_m: float | None,
                 corrections=None) -> dict:
     from hashlib import sha256
     from .conversion import Preview, convert
-    from .corrections import apply_edits, delivery_state, evidence_key, review_targets
+    from .corrections import (MAX_EDITS, CorrectionError, apply_edits, delivery_state,
+                              evidence_key, repairable_source, review_targets)
     from .optimizer import resolve
 
     analysis = worker.ask(image)
+    if corrections and not repairable_source(analysis):
+        raise CorrectionError("L’image ne contient pas de structure exploitable à corriger.")
     reference = None if points is None or known_dimension_m is None else Reference(
         start=points[0], end=points[1], distance_m=known_dimension_m)
     working = apply_edits(analysis, corrections) if corrections else analysis
     topology = resolve(working)
-    review = {"state": delivery_state(working, topology.diagnostics, bool(corrections)),
-              "evidence_key": evidence_key(analysis)}
+    review = {"state": delivery_state(analysis, topology.diagnostics, bool(corrections)),
+              "evidence_key": evidence_key(analysis), "max_edits": MAX_EDITS}
     if include_analysis and review["state"] != "unsupported":
         review["geometry"] = topology.pixel_preview()
     if corrections:
@@ -28,16 +31,16 @@ def import_plan(image: bytes, known_dimension_m: float | None,
         original = [i for i in range(len(analysis.detections)) if i not in removed]
         hints = {}
         targets = review_targets(working, topology, hints)
-        review["targets"] = [original[i] for i in targets if i < len(original)]
         added = [f"added-{i}" for i,e in enumerate(corrections.edits) if e.action == "add"] if corrections else []
         identifiers = original + added
+        review["targets"] = [identifiers[i] for i in targets]
         review["opening_hints"] = {str(identifiers[i]): hint for i,hint in hints.items()}
     try:
         plan, warnings = convert(working, reference, topology=topology)
     except Preview as exc:
         issues = topology.diagnostics if exc.status == "calibration_required" else exc.analysis.diagnostics
         if exc.status == "unsupported_geometry":
-            review["state"] = delivery_state(working, issues, bool(corrections))
+            review["state"] = delivery_state(analysis, issues, bool(corrections))
         exc.analysis = analysis.model_copy(update={"diagnostics": issues})
         exc.review = review
         raise

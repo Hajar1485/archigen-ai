@@ -61,6 +61,31 @@ async function checkImport() {
   await page.check("#img-detections");
   if (process.env.ARCHIGEN_REVIEW_CHECK === "1") {
     await page.click("#img-open-review");
+    const roomIds = preview.analysis.detections.flatMap((item, i) => item.kind === "room" ? [i] : []);
+    for (const id of roomIds) {
+      await page.selectOption("#img-target", String(id));
+      await page.click("#img-remove");
+    }
+    const partial = page.waitForResponse(res => res.url().endsWith("/api/plan/import"));
+    await page.click("#img-check");
+    const draft = await (await partial).json();
+    assert.equal(draft.review.state, "correction_required");
+    assert.equal(draft.review.edits.length, roomIds.length);
+    assert.equal(draft.review.geometry.rooms.length, 0);
+    assert.ok(!draft.plan && await page.isHidden("#img-export"));
+    assert.ok(await page.isVisible("#img-review") && await page.isVisible("#img-diagnostics"));
+    for (const id of roomIds) await page.click("#img-undo");
+    const [left, top, right, bottom] = preview.review.geometry.rooms[0];
+    await page.selectOption("#img-target", String(roomIds[0]));
+    await page.click("#img-split-x");
+    const midpoint = await overlay.evaluate((el, [x,y]) =>
+      new DOMPoint(x,y).matrixTransform(el.getScreenCTM()).toJSON(), [(left+right)/2, (top+bottom)/2]);
+    await page.mouse.click(midpoint.x, midpoint.y);
+    assert.equal(await page.locator('#img-target option[value^="added-"]').count(), 1);
+    await page.click("#img-undo");
+    assert.equal(await page.locator('#img-target option[value^="added-"]').count(), 0);
+    await page.click("#img-check");
+    await page.waitForSelector("#img-review-title:text('Vérification du plan')");
     const bay = preview.review.geometry.openings[0];
     const [a,b] = bay.points;
     const along = a[0] === b[0] ? 1 : 0, across = 1-along;

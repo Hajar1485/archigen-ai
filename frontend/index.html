@@ -91,8 +91,9 @@
         <input type="file" id="img-file" accept="image/png,image/jpeg">
         <div id="img-stage" class="import-stage" hidden>
           <img id="img-preview" alt="Aperçu du plan importé">
-          <svg id="img-overlay" tabindex="0" aria-label="Deux points de calibration. Flèches pour déplacer le curseur, Entrée pour placer un point."></svg>
+          <svg id="img-overlay" tabindex="0" aria-label="Calibration et corrections. Flèches pour déplacer le curseur, Entrée pour placer un point, Échap pour annuler." aria-describedby="img-tool-help"></svg>
         </div>
+        <p id="img-tool-help" role="status" hidden></p>
         <label for="img-dim">Distance réelle entre les deux points (m)</label>
         <input type="number" id="img-dim" step="any" min="0" placeholder="Ex. 3,50">
         <div class="row import-actions">
@@ -105,7 +106,9 @@
         <ul id="img-diagnostics" class="warnings" hidden></ul>
         <button type="button" id="img-open-review" class="secondary" hidden>Corriger les détections</button>
         <fieldset id="img-review" hidden>
-          <legend>Corriger les détections sur l’image</legend>
+          <legend id="img-review-title">Corriger les détections sur l’image</legend>
+          <p id="img-guidance" role="status"></p>
+          <button type="button" class="secondary" id="img-pick">Sélectionner sur le plan</button>
           <label for="img-target">Élément à corriger</label>
           <select id="img-target"></select>
           <label id="img-parent-control" hidden>Mur de la baie
@@ -113,6 +116,9 @@
           </label>
           <div class="row">
             <button type="button" id="img-draw">Tracer le rectangle</button>
+            <button type="button" id="img-extend" hidden>Ajuster une extrémité</button>
+            <button type="button" id="img-split-x" hidden>Diviser verticalement</button>
+            <button type="button" id="img-split-y" hidden>Diviser horizontalement</button>
             <button type="button" class="secondary" id="img-remove">Écarter la détection</button>
             <button type="button" class="secondary" id="img-undo">Annuler la dernière correction</button>
           </div>

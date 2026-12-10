@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 from common.geometry_validation import validate_geometry
 from common.schema import Plan
 from plan_import import import_plan as import_cubicasa
-from plan_import.corrections import CorrectionError, Corrections
+from plan_import.corrections import MAX_EDITS, CorrectionError, Corrections
 from plan_import.preprocess import MAX_BYTES as MAX_IMAGE_BYTES
 from plan_import.worker import WorkerError
 from thermal import predict as thermal
@@ -196,7 +196,7 @@ async def plan_import(
     y1: float | None = Form(None, ge=0, allow_inf_nan=False),
     x2: float | None = Form(None, ge=0, allow_inf_nan=False),
     y2: float | None = Form(None, ge=0, allow_inf_nan=False),
-    corrections: str | None = Form(None, max_length=8000),
+    corrections: str | None = Form(None, max_length=MAX_EDITS * 256),
 ):
     """Image de plan -> JSON commun (module Personne 2)."""
     if image.content_type not in {"image/png", "image/jpeg"}:
@@ -224,7 +224,7 @@ async def plan_import(
     try:
         edits = Corrections.model_validate_json(corrections) if corrections is not None else None
     except ValidationError:
-        return error(422, "invalid_correction", "Corrections d’image invalides (32 au maximum).")
+        return error(422, "invalid_correction", f"Corrections d’image invalides ({MAX_EDITS} au maximum).")
     try:
         return await run_in_threadpool(module_result, fn, "imported", data, known_dimension_m,
                                        points=points, include_analysis=True, corrections=edits)

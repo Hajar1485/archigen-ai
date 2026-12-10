@@ -6,6 +6,8 @@ from pydantic import Field, model_validator
 
 from .analysis import Detection, Point, Record
 
+MAX_EDITS = 128
+
 
 class Edit(Record):
     action: Literal["add", "replace", "remove"]
@@ -22,7 +24,7 @@ class Edit(Record):
 
 class Corrections(Record):
     evidence_key: str = Field(pattern=r"^[a-f0-9]{64}$")
-    edits: list[Edit] = Field(min_length=1, max_length=32)
+    edits: list[Edit] = Field(min_length=1, max_length=MAX_EDITS)
 
 
 class CorrectionError(ValueError):
@@ -68,14 +70,33 @@ def apply_edits(analysis, changes):
                                        "wall_alternatives": {}})
 
 
+def repairable_source(analysis):
+    """Assess the original evidence even if a draft temporarily removes every room."""
+    from .topology import get_axis, polygon
+
+    if any(d.severity == "error" for d in analysis.diagnostics):
+        return False
+    directions = set()
+    for item in analysis.detections:
+        if item.kind == "wall":
+            shape = polygon(item)
+            axis = get_axis(shape) if shape.is_valid else None
+            if axis:
+                directions.add(axis.horizontal)
+    kinds = {d.kind for d in analysis.detections}
+    if "wall" not in kinds:
+        return "room" in kinds and bool(kinds & {"door", "window"})
+    return len(directions) == 2 or bool(directions and "room" in kinds)
+
+
 def delivery_state(analysis, diagnostics, assisted):
     errors = [d.code for d in diagnostics if d.severity == "error"]
     if not errors:
         return "assisted" if assisted else "automatic"
     correctable = {"irregular_room", "overlapping_rooms", "unsupported_envelope", "unconnected_wall",
-                   "ambiguous_opening", "overlapping_openings", "opening_adjacency", "no_entrance"}
-    kinds = {d.kind for d in analysis.detections}
-    if len(errors) <= 9 and set(errors) <= correctable and {"wall","room"} <= kinds:
+                   "ambiguous_opening", "overlapping_openings", "opening_adjacency", "no_entrance",
+                   "insufficient_evidence", "unsupported_wall", "invalid_geometry", "invalid_plan"}
+    if set(errors) <= correctable and repairable_source(analysis):
         return "correction_required"
     return "unsupported"
 
@@ -108,6 +129,6 @@ def review_targets(analysis, topology, opening_hints=None):
                     opening_hints[i] = hint
         elif item.kind == "room" and floor.intersection(shape).area < .78*shape.area:
             targets.append((1, i))
-        elif item.kind == "wall" and not shell.is_empty and not shell.intersects(shape.representative_point()):
+        elif item.kind == "wall" and not shell.intersects(shape.representative_point()):
             targets.append((2, i))
-    return [i for _, i in sorted(targets)]
+    return [i for _, i in sorted(targets, key=lambda target: (-target[0], target[1]))]

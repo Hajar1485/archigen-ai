@@ -121,6 +121,51 @@ def test_blank_analysis_is_unsupported_even_without_metric_scale(monkeypatch, an
     monkeypatch.setattr(worker, "ask", lambda _: analysis.model_copy(update={"detections":[]}))
     payload = upload().json()
     assert payload["review"]["state"] == "unsupported" and "plan" not in payload
+    draft = dict(evidence_key=payload["review"]["evidence_key"], edits=[
+        dict(action="add", kind="room", corners=[[10,10],[80,80]])])
+    assert upload(dict(corrections=json.dumps(draft))).status_code == 422
+
+
+def test_fragmented_draft_can_be_repaired_without_bypassing_export(monkeypatch, analysis):
+    analysis.detections.extend(rectangle("door", 110, 100, 130, 110) for _ in range(35))
+    monkeypatch.setattr(worker, "ask", lambda _: analysis)
+    scale = dict(x1=50, y1=50, x2=350, y2=50, known_dimension_m=6)
+    initial = upload(scale).json()
+    review = initial["review"]
+    assert review["state"] == "correction_required"
+    assert len(review["targets"]) == 35 and len(review["geometry"]["openings"]) == 3
+    assert "plan" not in initial
+    changes = dict(evidence_key=review["evidence_key"], edits=[
+        dict(action="remove", kind="door", target=i) for i in range(10, 45)])
+    draft = deepcopy(changes)
+    draft["edits"].extend(dict(action="remove", kind="room", target=i) for i in (5, 6))
+    partial = upload(dict(scale, corrections=json.dumps(draft))).json()
+    assert "plan" not in partial
+    assert partial["review"]["state"] == "correction_required"
+    assert partial["review"]["edits"] == draft["edits"]
+    assert not partial["review"]["geometry"]["rooms"]
+    assert partial["analysis"]["detections"] == initial["analysis"]["detections"]
+    assert "plan" not in upload(dict(corrections=json.dumps(changes))).json()
+    fixed = upload(dict(scale, corrections=json.dumps(changes))).json()
+    assert fixed["review"]["state"] == "assisted"
+    assert len(fixed["plan"]["openings"]) == 3
+
+
+def test_usable_walls_allow_a_missing_room_to_be_drawn(monkeypatch, analysis):
+    analysis.detections = [d for d in analysis.detections if d.kind != "room"]
+    monkeypatch.setattr(worker, "ask", lambda _: analysis)
+    preview = upload().json()
+    assert preview["review"]["state"] == "correction_required"
+    assert preview["review"]["geometry"]["walls"]
+    assert "plan" not in preview
+
+
+def test_non_orthogonal_source_is_rejected(monkeypatch, analysis):
+    for item in analysis.detections:
+        if item.kind == "wall":
+            item.points = [(10,10), (20,10), (110,100), (100,100)]
+    monkeypatch.setattr(worker, "ask", lambda _: analysis)
+    assert upload().json()["review"]["state"] == "unsupported"
 
 
 def test_room_fit_retains_observations_and_rejects_irregular_room(analysis, reference):
