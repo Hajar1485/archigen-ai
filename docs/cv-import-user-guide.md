@@ -1,0 +1,12 @@
+# Importer un plan et obtenir une maquette 3D
+
+Réservez cet outil aux démonstrations supervisées. Vérifiez le résultat sur le dessin d’origine, même si la validation réussit.
+
+1. **Préparer le dessin.** Utilisez un PNG ou JPEG lisible qui montre un seul niveau. Le profil prend en charge les murs droits orthogonaux et les pièces représentables par des rectangles. Gardez une cote lisible si vous voulez un résultat en mètres.
+2. **Analyser l’image.** Sélectionnez le fichier puis **Analyser / importer**. Sans cote, vous pouvez examiner le résultat en pixels. La maquette déjà affichée appartient au plan précédent tant qu’un nouvel import métrique n’a pas abouti.
+3. **Comparer au dessin.** Alternez les détections et les pièces, murs et baies ajustés. Vérifiez chaque pièce, l’entrée, les cloisons, les portes et les fenêtres. Un plan géométriquement valide peut encore omettre une ouverture ou l’associer au mauvais mur.
+4. **Corriger les écarts visibles.** Dans le panneau de correction, sélectionnez un élément à reprendre, à écarter ou à ajouter. Tracez son rectangle avec deux coins opposés. Pour rattacher une porte ou une fenêtre, choisissez le mur surligné puis cliquez sur les deux extrémités de la baie. Vérifiez aussi la limite des pièces desservies. Les ajouts et les tracés manuels sont signalés. Utilisez **Annuler la dernière correction** si nécessaire.
+5. **Vérifier en pixels.** Cliquez sur **Vérifier les corrections en pixels** et examinez la superposition et les diagnostics. Si l’entrée est refusée, essayez un recadrage plus lisible d’un seul niveau. Gardez une incertitude visible plutôt que de tracer une cloison supposée.
+6. **Calibrer et exporter.** Hors du mode de tracé, cliquez sur les deux extrémités d’une cote connue et entrez leur distance en mètres. Cliquez sur **Analyser / importer**. Après validation, comparez les vues 2D et 3D au dessin, puis utilisez **Télécharger le JSON métrique validé**. Une nouvelle correction ou calibration exige une nouvelle validation. Sans dimension vérifiée, conservez l’aperçu en pixels.
+
+**Si le panneau de correction est absent.** Pour un résultat accepté, cliquez sur **Corriger les détections**. Si l’application refuse l’image dès la première analyse, elle peut afficher des détections tout en bloquant les corrections, notamment au-delà de neuf erreurs géométriques. Ajouter une cote ne déverrouille pas le panneau. Essayez une image plus nette ou un recadrage qui conserve le niveau entier. Si le refus persiste, interrompez cet import.

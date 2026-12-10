@@ -1,5 +1,11 @@
 # CubiCasa5K fine-tuning pilot
 
+## Final independent delivery decision
+
+The eight reserved test plans have been evaluated on frozen implementation `5883837`. Criteria were committed at `4dad9aa` before first inference. One plan passed topology automatically and three additional plans passed after source-guided browser edits. Only 3106 qualified as usable but incomplete, and none passed the full architectural fidelity criteria. All eight passed the runtime and safe export checks. The independent plans had no verified metric scale. The application is **not ready for routine supervised delivery**. Continue to use the five separately verified demonstrations for controlled presentations. Any future acceptance claim requires a fresh cohort. See the [independent report](cv-independent-acceptance.md) and [image-to-3D user guide](cv-import-user-guide.md).
+
+Four initial uploads were locked out of correction by the nine-error limit in `delivery_state`. Plans 435, 1293, 11750 and 11859 had 12, 15, 14 and 36 errors respectively, all of eligible types and with both wall and room detections. Their assisted recovery is unmeasured. The three editable failures reached valid topology in 17 net edits, but only one met minimum fidelity. Prioritize a repair-only draft for legible plans, with source-confirmed enclosures and opening attachments before the existing export checks. This change remains proposed. Preserve the frozen results in `.local-review/experiments/independent-acceptance/`.
+
 ## Frozen supervised import workflow
 
 Local acceptance candidate `5883837` uses the original pretrained checkpoint and the existing geometry validators. Reviewers can revise or remove original detections and their own additions, undo changes, and preview the resulting fit on the image independently of calibration. The panel accepts 32 pending edits. For a door or window, the reviewer can select a highlighted wall and mark both jambs. The measured wall band supplies the across-wall extent. Validation still determines whether the opening actually serves the adjacent rooms. The panel identifies candidate walls for unresolved openings and offers a JSON download after completed metric validation. Changing the draft, image or calibration invalidates that download.
