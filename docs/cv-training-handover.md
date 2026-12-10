@@ -1,6 +1,36 @@
 # CubiCasa5K fine-tuning pilot
 
-## Final independent delivery decision
+## Repair workflow frozen at `05ab024`
+
+The editor now admits drafts with usable source evidence regardless of the number of correctable errors. It retains the original detections and explicit edits across failed checks. Source selection, wall endpoint adjustment, room splitting, opening placement, undo and pixel feedback are covered in the [French guide](cv-import-user-guide.md). The edit budget is 128 pending changes. The published model, automatic fitter, solver, calibration, completed geometry validation and viewers are unchanged.
+
+### Targeted browser recovery
+
+These are known regression cases. Headless Edge used image-hash-matched, cached published predictions. Edits came from raster and detection overlays. Saved browser decisions were hashed before scoring against the previous offline references. Each class gives **matched / predicted / reference** at IoU ≥ 0.50. Parent counts cover comparable matched openings. Times measure the final browser action sequence including intermediate and final pixel checks, excluding source interpretation, upload and prior attempts. Human review time is unknown.
+
+| Plan | Errors before → after | Edit actions / net edits | Seconds | Rooms | Walls | Doors | Windows | Parents |
+|---|---|---|---:|---|---|---|---|---|
+| 435 | 12 → 0 | 25 / 25 | 8.95 | 6/6/6 | 8/10/10 | 5/6/6 | 2/3/2 | 7/7 |
+| 1293 | 15 → 0 | 14 / 12 | 10.09 | 5/5/5 | 9/12/15 | 4/6/6 | 3/3/5 | 6/7 |
+| 11750 | 14 → 0 | 11 / 11 | 7.39 | 8/9/8 | 6/13/16 | 3/7/7 | 5/5/5 | 6/8 |
+| 11859 | 36 → 4 | 17 / 17 | 7.07 | 5/5/9 | 18/26/27 | 1/1/9 | 2/3/3 | 3/3 |
+
+All four opened with editable detections and retained the first edit after a failed check. Three reached valid pixel topology. **None met the earlier usable fidelity floor.** The plans lack verified scales. All four withheld export and preserved the current metric plan.
+
+- **435** required excluding adjacent-unit fragments, including 19 removals in total. One extra window candidate lowered window precision to 2/3.
+- **1293** needed a bathroom boundary, openings and a second adjustment at the entry. Several walls and openings still failed to match. The first 12-edit attempt took another 5.44 s before replay with two revisions.
+- **11750** required six replacement rectangles and five additions, including a wall and a door. Open living zones were subdivided and only three of seven doors matched.
+- **11859** needed extensive retracing. The visible threshold at the end of the entry hall was marked as the entrance. Two room-fit errors and two opening-adjacency errors remained. Other unmarked gaps were too ambiguous to classify confidently. The earlier 15-edit pass took 7.18 s.
+
+Two completeness checks exercised valid layouts. On **4535**, replaying five existing edits reached a valid draft. Adding the visible lower exterior door preserved validity with nine fitted door candidates, seven matched against ten references (six edits total, 3.57 s). On **3676**, the automatic result allowed direct selection, a temporary split, pixel check, undo and a wall revision (2.22 s). Only 4/10 reference wall spans matched afterward. Neither case reached the fidelity floor.
+
+### Regression checks and next decision
+
+Application tests passed 167 with four skips. The isolated CV suite passed 27 with the application-only fixture disabled, and JavaScript passed 17. The five protected browser imports retained exact room, wall and opening geometry. Calibrated assisted plan 8344 rendered 8 rooms, 12 walls and 16 openings in 2D and Three.js. One opening offset differed from the previous run by less than 10⁻¹⁴ m due to click-coordinate rounding. Downloads matched the current API plans. Blank and corrupt inputs, duplicate openings, missing rooms, undo and export blocking were checked. Evidence and drivers are in `.local-review/experiments/repair-workflow/`, including `scores.json`, `*-result.json`, `*-fit.png` and `viewer-*/`.
+
+**Keep delivery limited to supervised demonstrations.** Access to correction is resolved. Missing or misplaced openings, inconsistent wall spans and substantial manual work still limit fidelity. For a final decision, reserve eight fresh single-level residential drawings, preferably six with verified dimensions, balanced between simple and moderately complex layouts. Freeze criteria before use, retain the existing fidelity and effort thresholds, time real reviewers, and require safe export plus source comparison in both viewers for dimensioned successes. This set has not been run.
+
+## Historical independent delivery decision before repair mode
 
 The eight reserved test plans have been evaluated on frozen implementation `5883837`. Criteria were committed at `4dad9aa` before first inference. One plan passed topology automatically and three additional plans passed after source-guided browser edits. Only 3106 qualified as usable but incomplete, and none passed the full architectural fidelity criteria. All eight passed the runtime and safe export checks. The independent plans had no verified metric scale. The application is **not ready for routine supervised delivery**. Continue to use the five separately verified demonstrations for controlled presentations. Any future acceptance claim requires a fresh cohort. See the [independent report](cv-independent-acceptance.md) and [image-to-3D user guide](cv-import-user-guide.md).
 
