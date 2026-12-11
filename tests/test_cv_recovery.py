@@ -16,6 +16,32 @@ from plan_import.wall_recovery import align_wall_step_faces, bridge_wall_bands, 
 from shapely.geometry import box
 
 
+def test_dense_opening_requires_both_directional_ends_wall_evidence_and_no_duplicate():
+    from plan_import.opening_recovery import recover_opening_proposals
+
+    transform = RasterTransform(width=120, height=100, resized_width=120, resized_height=100,
+                                pad_left=4, pad_top=6, input_width=128, input_height=112)
+    wall = Detection(kind="wall", label="wall", score=.9,
+                     points=[(5,45), (110,45), (110,55), (5,55)])
+    ends = [Junction(point=(40.5,50.5), channel=13, score=.9),
+            Junction(point=(79.5,50.5), channel=14, score=.9)]
+    analysis = ImageAnalysis(image_sha256="a"*64, checkpoint_sha256="b"*64, model_revision="test",
+                             transform=transform, detections=[wall], junctions=ends,
+                             inference_seconds=0, postprocess_seconds=0)
+    icons = np.zeros((11,112,128))
+    icons[2,52:60,44:84] = .88
+    prediction = Prediction(transform, analysis.checkpoint_sha256, np.empty(0), np.empty(0), icons, 0)
+    recovered = recover_opening_proposals(prediction, analysis)
+    assert recovered.opening_proposals == {1: True}
+    assert polygon(recovered.detections[1]).bounds == (40.5,46,79.5,54)
+    weak = ends[1].model_copy(update={"score": .4})
+    assert recover_opening_proposals(prediction, analysis.model_copy(
+        update={"junctions": [ends[0], weak]})).opening_proposals == {1: False}
+    for update in ({"junctions": ends[:1]}, {"detections": []},
+                   {"detections": recovered.detections}):
+        assert not recover_opening_proposals(prediction, analysis.model_copy(update=update)).opening_proposals
+
+
 def test_room_can_keep_an_observed_free_edge_without_creating_a_wall():
     walls = [Axis(False, 0, 0, 100, 10), Axis(True, 0, 0, 130, 10),
              Axis(True, 100, 0, 130, 10)]

@@ -146,6 +146,28 @@ def test_wall_only_edit_reevaluates_existing_opening(monkeypatch, analysis):
     assert "plan" in upload(dict(scale, corrections=json.dumps(edits))).json()
 
 
+def test_dense_opening_review_confirmation_and_opt_out(monkeypatch, analysis):
+    analysis.detections.append(rectangle("window",260,245,310,255))
+    analysis.opening_proposals[10] = False
+    monkeypatch.setattr(worker, "ask", lambda _: analysis)
+    scale = dict(x1=50, y1=50, x2=350, y2=50, known_dimension_m=6)
+    before = upload(scale).json()
+    assert len(before["plan"]["openings"]) == 3 and 10 in before["review"]["targets"]
+    edit = dict(action="confirm", kind="window", target=10)
+    draft = dict(evidence_key=before["review"]["evidence_key"], edits=[edit])
+    accepted = upload(dict(scale, corrections=json.dumps(draft))).json()
+    assert accepted["review"]["state"] == "assisted" and len(accepted["plan"]["openings"]) == 4
+    analysis.opening_proposals[10] = True
+    automatic = upload(scale).json()
+    assert automatic["review"]["accepted_proposals"] == [10]
+    assert len(automatic["plan"]["openings"]) == 4
+    draft = dict(evidence_key=automatic["review"]["evidence_key"], edits=[dict(edit, action="remove")])
+    assert len(upload(dict(scale, corrections=json.dumps(draft))).json()["plan"]["openings"]) == 3
+    analysis.detections.append(analysis.detections[-1])
+    analysis.opening_proposals[11] = True
+    assert len(upload(scale).json()["plan"]["openings"]) == 4
+
+
 def test_blank_analysis_is_unsupported_even_without_metric_scale(monkeypatch, analysis):
     monkeypatch.setattr(worker, "ask", lambda _: analysis.model_copy(update={"detections":[]}))
     payload = upload().json()

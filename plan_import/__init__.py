@@ -26,7 +26,7 @@ def import_plan(image: bytes, known_dimension_m: float | None,
         review["geometry"] = topology.pixel_preview()
     if corrections:
         review["edits"] = [edit.model_dump(exclude_none=True) for edit in corrections.edits]
-    if review["state"] == "correction_required":
+    if review["state"] == "correction_required" or (review["state"] != "unsupported" and working.opening_proposals):
         removed = {e.target for e in corrections.edits if e.action == "remove"} if corrections else set()
         original = [i for i in range(len(analysis.detections)) if i not in removed]
         hints = {}
@@ -36,6 +36,7 @@ def import_plan(image: bytes, known_dimension_m: float | None,
         review["targets"] = [identifiers[i] for i in targets]
         review["opening_hints"] = {str(identifiers[i]): hint for i,hint in hints.items()}
         review["room_fragments"] = {str(identifiers[i]): bounds for i, bounds in topology.room_fragments.items()}
+        review["accepted_proposals"] = sorted(identifiers[i] for i in topology.accepted_openings)
     try:
         plan, warnings = convert(working, reference, topology=topology)
     except Preview as exc:

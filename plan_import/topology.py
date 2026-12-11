@@ -57,6 +57,7 @@ class Topology:
     diagnostics: list[Diagnostic]
     unresolved_openings: dict[int, str] = field(default_factory=dict)
     room_fragments: dict[int, list[tuple[float, float, float, float]]] = field(default_factory=dict)
+    accepted_openings: set[int] = field(default_factory=set)
 
     def pixel_preview(self):
         """Geometry in the EXIF-oriented input raster, including partial fits."""
@@ -632,6 +633,49 @@ def append_bay(bays, bay, thickness):
     return True
 
 
+def attach_opening_proposals(analysis, topology):
+    """Try dense proposals on final walls without changing established architecture."""
+    if not analysis.opening_proposals or not topology.rooms:
+        return topology
+    bays = list(topology.bays)
+    accepted = set()
+    primary = [polygon(item) for i, item in enumerate(analysis.detections)
+               if i not in analysis.opening_proposals and item.kind in ("door", "window")]
+    for source, strong in analysis.opening_proposals.items():
+        if not strong:
+            continue
+        item = analysis.detections[source]
+        shape = polygon(item)
+        if any(shape.intersection(other).area >= .35*min(shape.area, other.area) for other in primary):
+            continue
+        candidate = opening_candidate(shape, topology.walls)
+        if candidate is None:
+            continue
+        index, lo, hi = candidate
+        wall = topology.walls[index]
+        start, end, near, far = wall.span(shape.bounds)
+        if end-start < 2*(far-near) or abs((near+far)/2-wall.line) > .40*wall.thickness:
+            continue
+        match = attached_opening([(0, index, lo, hi)], topology.walls, topology.rooms)
+        if match is None:
+            continue
+        _, lo, hi, rooms = match
+        offset, width = lo-wall.lo, hi-lo
+        if any(b.wall == index and min(hi-wall.lo, b.offset+b.width) > max(offset, b.offset)
+               for b in bays):
+            continue
+        bays.append(Bay(item.kind, index, offset, width, rooms))
+        primary.append(shape)
+        accepted.add(source)
+    if not accepted:
+        return topology
+    entrance = any(b.kind == "door" and topology.walls[b.wall].exterior for b in bays)
+    diagnostics = [d for d in topology.diagnostics if not (entrance and d.code == "no_entrance")]
+    diagnostics.append(Diagnostic(code="recovered_openings", severity="warning",
+                                  message=f"{len(accepted)} baie(s) récupérée(s) à vérifier sur l’image."))
+    return replace(topology, bays=bays, diagnostics=diagnostics, accepted_openings=accepted)
+
+
 def redundant_room_fragment(item, shape, occupied, axes, solid):
     """Reject a narrow low-confidence fringe already explained by fitted rooms."""
     if item.score > .55 or not occupied or not axes:
@@ -713,6 +757,8 @@ def reconstruct(analysis: ImageAnalysis, *, recover_opening_faces: bool = True) 
     detected_rooms, detected_bays, outdoor_shapes, railings, axes = [], [], [], [], []
     room_sources = []
     for index, item in enumerate(analysis.detections):
+        if index in analysis.opening_proposals:
+            continue
         if item.kind in ("outside", "railing"):
             outside = polygon(item)
             if outside.is_valid and item.score >= .50:

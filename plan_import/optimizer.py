@@ -8,7 +8,7 @@ from shapely.geometry import LineString, box
 from shapely.ops import polygonize, unary_union
 
 from .analysis import Diagnostic
-from .topology import (Bay, RoomFit, Topology, append_bay, attached_opening, clear_cells,
+from .topology import (Bay, RoomFit, Topology, append_bay, attach_opening_proposals, attached_opening, clear_cells,
                        contact_axes, opening_candidates, polygon, reconstruct)
 
 
@@ -120,7 +120,8 @@ def _solve_graph(analysis, base, deadline):
         return None
     clear, solid = clear_cells(cells, axes)
     groups = _room_pieces([d for d in analysis.detections if d.kind == "room"], clear, solid)
-    openings = [d for d in analysis.detections if d.kind in ("door", "window")]
+    openings = [d for i, d in enumerate(analysis.detections)
+                if i not in analysis.opening_proposals and d.kind in ("door", "window")]
     if not groups or len(groups) > 24 or not openings or len(openings) > 48:
         return None
     from ortools.sat.python import cp_model
@@ -242,9 +243,15 @@ def _wall_graphs(analysis):
 
 
 def resolve(analysis):
+    """Resolve the primary architecture before considering dense opening proposals."""
+    return attach_opening_proposals(analysis, _resolve_primary(analysis))
+
+
+def _resolve_primary(analysis):
     """Preserve existing successes. Prefer the observed wall graph over any extension."""
     base = reconstruct(analysis)
-    if not any(d.severity == "error" for d in base.diagnostics) or len(analysis.detections) > 150:
+    if (not any(d.severity == "error" for d in base.diagnostics)
+            or len(analysis.detections)-len(analysis.opening_proposals) > 150):
         return base
     deadline = monotonic()+3.
     result = _solve_graph(analysis, base, deadline)

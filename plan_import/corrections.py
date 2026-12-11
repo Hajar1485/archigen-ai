@@ -10,14 +10,15 @@ MAX_EDITS = 128
 
 
 class Edit(Record):
-    action: Literal["add", "replace", "remove"]
+    action: Literal["add", "replace", "remove", "confirm"]
     target: int | None = Field(default=None, ge=0)
     kind: Literal["room", "wall", "door", "window"]
     corners: tuple[Point, Point] | None = None
 
     @model_validator(mode="after")
     def check_action(self):
-        if (self.target is None) != (self.action == "add") or (self.corners is None) != (self.action == "remove"):
+        if ((self.target is None) != (self.action == "add")
+                or (self.corners is None) != (self.action in ("remove", "confirm"))):
             raise ValueError("Cible ou rectangle incompatible avec la correction.")
         return self
 
@@ -32,8 +33,10 @@ class CorrectionError(ValueError):
 
 
 def evidence_key(analysis):
-    evidence = analysis.model_dump_json(include={"image_sha256", "checkpoint_sha256", "model_revision",
-                                                 "transform", "detections", "junctions"})
+    fields = {"image_sha256", "checkpoint_sha256", "model_revision", "transform", "detections", "junctions"}
+    if analysis.opening_proposals:
+        fields.add("opening_proposals")
+    evidence = analysis.model_dump_json(include=fields)
     return sha256(evidence.encode()).hexdigest()
 
 
@@ -53,6 +56,10 @@ def apply_edits(analysis, changes):
         if edit.action == "remove":
             items[edit.target] = None
             continue
+        if edit.action == "confirm":
+            if edit.target not in analysis.opening_proposals:
+                raise CorrectionError("Seule une proposition de baie peut être confirmée.")
+            continue
         (x, y), (xx, yy) = edit.corners
         left, right = sorted((x, xx))
         top, bottom = sorted((y, yy))
@@ -66,8 +73,11 @@ def apply_edits(analysis, changes):
             items.append(item)
         else:
             items[edit.target] = item
-    return analysis.model_copy(update={"detections": [item for item in items if item is not None],
-                                       "wall_alternatives": {}})
+    retained = [(i, item) for i, item in enumerate(items) if item is not None]
+    proposals = {i: analysis.opening_proposals[original] for i, (original, _) in enumerate(retained)
+                 if original in analysis.opening_proposals and original not in used}
+    return analysis.model_copy(update={"detections": [item for _, item in retained],
+                                       "wall_alternatives": {}, "opening_proposals": proposals})
 
 
 def repairable_source(analysis):
@@ -116,9 +126,12 @@ def review_targets(analysis, topology, opening_hints=None):
         if shape.is_empty or not shape.is_valid:
             continue
         if item.kind in ("door", "window"):
+            if i in topology.accepted_openings:
+                continue
             ranked = opening_candidates(shape, topology.walls)
             issue = topology.unresolved_openings.get(i)
-            if issue or attached_opening(ranked, topology.walls, topology.rooms) is None:
+            proposal = i in analysis.opening_proposals
+            if proposal or issue or attached_opening(ranked, topology.walls, topology.rooms) is None:
                 targets.append((0, i))
                 if opening_hints is not None:
                     if issue == "overlapping_openings":
@@ -129,7 +142,7 @@ def review_targets(analysis, topology, opening_hints=None):
                         hosts = [f"{index+1} ({'façade' if topology.walls[index].exterior else 'cloison'})"
                                  for cost, index, _, _ in ranked if cost-ranked[0][0] < .23]
                         hint = f"Mur(s) candidat(s) {', '.join(hosts)}. Vérifiez les pièces desservies sur toute la largeur."
-                    opening_hints[i] = hint
+                    opening_hints[i] = ("Comparez la baie proposée à l’image. " if proposal else "") + hint
         elif item.kind == "room" and floor.intersection(shape).area < .78*shape.area:
             targets.append((1, i))
         elif item.kind == "wall" and not shell.intersects(shape.representative_point()):

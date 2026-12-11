@@ -288,7 +288,10 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
                              detections=candidates[:600], junctions=junctions, diagnostics=diagnostics,
                              inference_seconds=prediction.seconds, postprocess_seconds=perf_counter() - start)
     refined = refine_wall_geometry(prediction, analysis)
-    return refined.model_copy(update={"peak_working_set_mib": _peak_memory()})
+    from .opening_recovery import recover_opening_proposals
+
+    with_openings = recover_opening_proposals(prediction, refined)
+    return with_openings.model_copy(update={"peak_working_set_mib": _peak_memory()})
 
 
 def main():

@@ -75,3 +75,5 @@ class ImageAnalysis(Record):
     attempted_resolutions: list[int] = Field(default_factory=list, max_length=3)
     # Optional replacements measured from the dense wall mask before it leaves the CV worker.
     wall_alternatives: dict[int, Detection] = Field(default_factory=dict, max_length=12)
+    # Detection indices proposed by dense decoding. True allows automatic placement.
+    opening_proposals: dict[int, bool] = Field(default_factory=dict, max_length=24)

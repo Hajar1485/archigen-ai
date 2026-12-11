@@ -47,10 +47,11 @@ def quality(analysis):
     observed = unary_union([shape for shape in evidence if shape.is_valid]).difference(strips)
     coverage = rooms.intersection(observed).area / observed.area if observed.area else 0.
     footprint = rooms.intersection(free).area / free.area if free.area else 0.
-    groups = ([d.score for d in analysis.detections if d.kind in kinds]
+    primary = [d for i, d in enumerate(analysis.detections) if i not in analysis.opening_proposals]
+    groups = ([d.score for d in primary if d.kind in kinds]
               for kinds in (("room",), ("wall",), ("door", "window")))
     confidence = mean(mean(scores) if scores else 0. for scores in groups)
-    openings = sum(d.kind in ("door", "window") for d in analysis.detections)
+    openings = sum(d.kind in ("door", "window") for d in primary)
     # A discarded but nondegenerate aperture is still uncertainty about how
     # complete the candidate is. It should not make early acceptance easier.
     uncertain = sum(d.code == "unsupported_aperture" for d in analysis.diagnostics)

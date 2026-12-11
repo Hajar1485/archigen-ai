@@ -44,8 +44,12 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     const candidates = new Map();
     result.detections.forEach((d, i) => {
       const edit = edits.find(e => e.target === i);
-      if (edit?.action !== "remove") candidates.set(String(i), edit
-        ? {...d, points: editRectangle(edit.corners), holes: [], edited: true} : d);
+      if (edit?.action !== "remove") candidates.set(String(i), {
+        ...d,
+        ...(edit?.corners ? {points: editRectangle(edit.corners), holes: []} : {}),
+        edited: !!edit,
+        proposed: !edit && Object.hasOwn(result.opening_proposals ?? {}, i)
+      });
     });
     edits.forEach((edit, i) => {
       if (edit.action === "add") candidates.set("added-" + i,
@@ -59,7 +63,9 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     help.hidden = !drawing;
     const accepted = ["automatic", "assisted"].includes(review?.state);
     $("img-open-review").hidden = !result || !accepted || !!edits.length;
-    $("img-open-review").textContent = manualReview ? "Fermer les corrections" : "Corriger les détections";
+    const hasProposals = !!Object.keys(result?.opening_proposals ?? {}).length;
+    $("img-open-review").textContent = manualReview ? "Fermer les corrections"
+      : hasProposals ? "Vérifier les baies proposées" : "Corriger les détections";
     const showFit = review?.geometry && fittedEdits === JSON.stringify(edits);
     $("img-fit-control").hidden = !showFit;
     if (!showFit) $("img-fit").checked = false;
@@ -72,7 +78,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     for (const id of new Set([...flagged, ...candidates.keys()])) {
       const d = candidates.get(id);
       if (!d || !["room", "wall", "door", "window"].includes(d.kind)) continue;
-      const prefix = flagged.has(id) ? "À vérifier · " : "";
+      const prefix = d.proposed ? "Proposition · " : flagged.has(id) ? "À vérifier · " : "";
       const name = id.startsWith("added-") ? "Ajout · " + labels[d.kind] + " " + (Number(id.slice(6))+1)
         : labels[d.kind] + " " + (Number(id)+1) + " · " + d.label;
       target.add(new Option(prefix + name, id));
@@ -97,6 +103,9 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     const full = edits.length + cost > limit;
     const retain = $("img-fragments").checked ? fragments.length : 0;
     $("img-remove").disabled = full || !selected;
+    $("img-confirm-opening").hidden = !selected?.proposed || !showFit
+      || review.accepted_proposals?.includes(Number(target.value));
+    $("img-confirm-opening").disabled = full || drawing;
     $("img-draw").disabled = edits.length + cost + retain > limit && !drawing;
     $("img-extend").hidden = !selected || kind !== "wall";
     $("img-extend").disabled = full;
@@ -187,6 +196,10 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   $("img-remove").addEventListener("click", () => {
     record("remove");
   });
+  $("img-confirm-opening").addEventListener("click", () => {
+    record("confirm");
+    submit(true);
+  });
   $("img-undo").addEventListener("click", () => {
     edits = history.pop();
     status.textContent = "Correction annulée. Vérifiez le brouillon en pixels.";
@@ -207,7 +220,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
         const path = shape("path", { d: [candidate.points, ...candidate.holes].map(polygonPath).join(" "),
           class: `detection detection-${candidate.kind}`, "fill-rule": "evenodd", "vector-effect": "non-scaling-stroke" });
         path.dataset.id = id;
-        if (flagged.has(id)) path.classList.add("uncertain");
+        if (flagged.has(id) || candidate.proposed) path.classList.add("uncertain");
         if (!reviewPanel.hidden && (candidate.edited || id === target.value)) {
           path.style.stroke = id === target.value ? "#c00087" : "#008348";
           path.style.strokeWidth = "3";
