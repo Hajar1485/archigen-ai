@@ -1,5 +1,40 @@
 # CubiCasa5K fine-tuning pilot
 
+## Wall-first repair drafts at `c79b2cd`
+
+**Decision.** Retain for supervised repair. The fallback recovers substantial opening evidence in incomplete drafts. Automatic delivery remains unreliable. Keep the original checkpoint, secondary decoder, existing automatic path and completed geometry validation. No training or independent evaluation was run.
+
+The previous global fit required a connected graph, a rectangle for every region and a host for every opening. A single detached partition or bad observation could prevent fitting an otherwise well-supported entry and every door along it. After primary and strict global fitting fail, `plan_import/optimizer.py` now reuses the measured wall cells and CP-SAT model within the same three-second budget. It can leave failed regions and previously unresolved openings pending. Exterior openings need one supported side. Interior openings still require both sides. A shared area can occupy part of a cell. No partition is drawn across an open transition.
+
+The draft must preserve previous room footprints within the fitter's overlap tolerance and existing bay spans, hosts and corresponding rooms, and strictly reduce the set of pending primary openings. It remains blocked by an explicit error. Complete splits of one mask can be reviewed when neighbouring room bounds remain unchanged. Confirmation records ordinary replace/add edits and reruns the regular importer. Undo restores the group together. Wall edits trigger the existing refit. No confirmation can override validation.
+
+### One cached development replay
+
+Used the 20 saved selected-resolution analyses from `.local-review/experiments/opening-decoder/` and its paired baseline. Reference geometry was read for offline scoring only. Object scores include pixel drafts, using IoU ≥ 0.50. These are separate from automatic successes.
+
+| Metric | Before | With draft fallback |
+|---|---:|---:|
+| Door precision / recall | 88.75% / 55.47% | 89.25% / 64.84% |
+| Window precision / recall | 93.75% / 72.82% | 93.98% / 75.73% |
+| Room precision / recall | 90.18% / 73.72% | 87.30% / 80.29% |
+| Wall precision / recall | 62.54% / 63.16% | 62.54% / 63.16% |
+| Correct wall parents | 128/146 (87.67%) | 140/161 (86.96%) |
+| Automatic topology | 7/20 | 7/20 |
+| Valid metric JSON with known scale | 2/4 | 2/4 |
+| Items in the review queue | 142 | 122 |
+
+Six drafts changed. Additional matches were 1241 (+3 doors), 1846 (+1 door and 1 window), 1066 (+6 doors), 7799 (+1 door), 14017 (+1 door) and 14026 (+2 windows). All 15 were previously matched primary polygons. No previous opening match was lost. One more placed door on 1241 missed the position threshold. Of the 15, 12 matched their wall parent, 13 matched adjacent rooms, and 11 satisfied both. For adjacency, compare matched fitted room IDs with the reference rooms covering probes two pixels beyond each reference wall face at the aperture midpoint. This is an offline proxy. The additions on 1846 and 7799 failed the wall-parent check. One room on 7799 and one on 14026 lacked a matching reference for the new opening. Rooms increased from 101/112 to 110/126 matched/predicted against 137 references. Five additional unmatched rectangles and the lower parent accuracy are reasons to keep the results in review.
+
+Mean cached resolution of geometry took 238 ms per plan, including 44 ms in the incremental solve on average (4 ms median, 651 ms maximum including first CP-SAT use). The process peaked at 121.8 MiB. The largest increase in process high-water mark during a draft solve was 41.5 MiB. These in-process measurements exclude inference and do not isolate allocator reuse.
+
+### Correction effort and delivery
+
+Headless checks used cached predictions with the real import API and editor. On 1066, one confirmation replaced manually selecting a horizontal cut and placing it on the drawing. Both approaches encode two edits and yield 10 matched rooms, eight matched doors and five matched windows. The new preview shows all six recovered doors before editing. On 1241, removing one surplus wall projection still sufficed for assisted pixel topology. On 14017 the proposed split left six pending openings and an irregular living area. Undo and recheck restored the initial geometry on both split cases. No verified scale was used for these examples. The existing metric viewer plan stayed intact.
+
+11750 and 11859 are regression cases. Their final browser geometry and edit counts were unchanged (10 edits with valid assisted topology, 17 with four errors respectively). Both Carpinteria ADUs, 2148, 5640 and the controlled import reproduced exact metric room, wall and opening geometry in both viewers. Application tests passed 172 with four skips, isolated CV 28 and JavaScript 17. Local evidence is in `.local-review/experiments/wall-first/`, including `paired.json`, replay scripts, overlays and browser decisions.
+
+**Next step for human testing.** Use the French import guide. Give reviewers an unprompted task on a readable single-level plan with a verified dimension. Counterbalance comparable drawings across the prior and current workflows. Include a merged entry, an exterior projection and an open living area. Ask reviewers to verify the overlay, correct it, then calibrate and inspect both viewers or explain why they stopped. Record elapsed active time, selections, traces, confirmations, undos, abandoned attempts and errors still present in the delivered plan. Have a second person check entrances, room count, missing or extra partitions and each opening's host and neighbours against the source. Report unsuccessful attempts as well as completions. Queue length and scripted actions cannot establish human time savings. Do not expand automatic delivery until architectural errors and review time are acceptable in that test.
+
 ## Secondary opening decoder at `dad1ba1`
 
 The decoder checks connected regions in the door and window probability maps, directional endpoint peaks and an aligned measured wall band. A candidate needs continuous class support across its span and must be distinct from existing detections. A strong candidate can attach after the primary wall and room fit when it has a unique compatible host, valid room contacts and no overlap. Other candidates appear in the editor for confirmation, repositioning or removal. The decoder supplies no walls. Resolution and wall-mask selection still use primary evidence. Calibration and completed geometry validation apply as before.
