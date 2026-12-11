@@ -14,6 +14,7 @@ Réservez cet outil aux démonstrations supervisées. Vérifiez le résultat sur
 - **Murs.** Choisissez **Ajuster une extrémité** et cliquez à la jonction visible. Le bout le plus proche se déplace sur l’axe du mur. Pour changer l’épaisseur ou l’orientation, retracez la bande du mur.
 - **Pièces.** Utilisez **Diviser verticalement** ou **Diviser horizontalement**, puis cliquez sur la séparation. Vérifiez les deux rectangles obtenus. Tracez séparément la cloison si elle figure sur le dessin. Si **Conserver les pièces proposées** apparaît, comparez les rectangles surlignés au dessin avant de retracer le reste du contour.
 - **Portes et fenêtres.** Une pause après la modification d’un mur relance la vérification en pixels et actualise les baies. Sélectionnez une baie signalée ou ajoutez-en une. Choisissez son mur, vérifiez le surlignage, puis cliquez sur **Placer la baie** et marquez ses deux extrémités. Contrôlez les pièces desservies de chaque côté. Si le mur manque, réparez-le d’abord.
+- **Baies proposées.** Comparez les pointillés à la porte ou à la fenêtre sur le dessin. Si le tracé correspond, utilisez **Confirmer cette baie**. Vous pouvez aussi la retracer ou l’écarter. Une baie confirmée doit encore passer les contrôles de rattachement.
 
 **Échap** annule le tracé en cours. **Annuler la dernière correction** restaure le brouillon précédent. Vous pouvez reprendre les ajouts dans la liste. Le brouillon accepte 128 corrections en cours et se perd si vous changez d’image ou rechargez la page.
 

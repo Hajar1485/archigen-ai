@@ -1,5 +1,28 @@
 # CubiCasa5K fine-tuning pilot
 
+## Secondary opening decoder at `dad1ba1`
+
+The decoder checks connected regions in the door and window probability maps, directional endpoint peaks and an aligned measured wall band. A candidate needs continuous class support across its span and must be distinct from existing detections. A strong candidate can attach after the primary wall and room fit when it has a unique compatible host, valid room contacts and no overlap. Other candidates appear in the editor for confirmation, repositioning or removal. The decoder supplies no walls. Resolution and wall-mask selection still use primary evidence. Calibration and completed geometry validation apply as before.
+
+All 20 development candidates and both target traces used raw caches keyed to the published checkpoint and the selected resolution. Two protected inputs lacked raw caches and received one local CPU forward each at their recorded resolution. Production decoding replayed both target proposals from the cached tensors. References were used offline after production candidate generation.
+
+| Development metric | Before | After |
+|---|---:|---:|
+| Door precision / recall | 88.75% / 55.47% | 88.75% / 55.47% |
+| Window precision / recall | 93.67% / 71.84% | 93.75% / 72.82% |
+| Correct wall parents | 127/145 | 128/146 |
+| Valid automatic topology | 7/20 | 7/20 |
+| Valid automatic metric export | 2/4 | 2/4 |
+
+Five proposals matched previously unmatched reference openings at IoU ≥ 0.50. The window on 6320 attached automatically and brought the total to eight fitted openings. Four doors across 7799, 14599 and 8079 remained visible for review. Room and wall scores stayed at 101/112/137 and 192/307/304 matched/predicted/reference. Median decoder overhead was 50 ms per cached resolution. The largest additional process peak during a decode step was 28.7 MiB. These measurements cover decoder replay. Production runs the secondary decoder on the resolutions already attempted by the model selector.
+
+- **11750.** The recovered bedroom door matched its reference polygon at IoU 0.52. It attached after wall correction, saving one manual trace versus the preceding repair workflow (8 → 7 traces, 11 → 10 net edits). Assisted topology stayed valid. Door/window matches remained 3/7 and 5/5, with 6/8 correct wall parents. Automatic placement without edits still lacked the host span.
+- **11859.** The bedroom and entry proposals scored IoU 0.85 and 0.72. The user can confirm the entry in one click after correcting its wall. This replaced the manual entry trace. The bedroom still lacked a valid attachment and remained visible. The assisted result retained 17 net edits, four geometry errors, one matched door and two matched windows.
+
+The headless runs measured saved actions and export safety. They provide no estimate of human review time. All five protected imports reproduced exact metric geometry, with successful export and both viewers. Targeted browser outputs remained pixel drafts with previous metric plans intact. Application tests passed 171 with four skips, isolated CV tests passed 28, and JavaScript passed 17.
+
+Of 85 reference openings still unmatched in final development geometry, **52 already had a matching primary polygon**. Among the remaining 33, 24 had strong class evidence, eight had weak evidence and one was intermediate. This audit used class-winning pixels with probability ≥ 0.46 inside reference polygons, classifying ≥ 50% coverage as strong and < 20% as weak. Matching polygons can still be fitted imprecisely or fail room attachment. The largest remaining loss is downstream of decoding. Keep this decoder for its narrow gain. The data do not establish a material reduction in overall repair effort or justify retraining. Results and browser overlays are in `.local-review/experiments/opening-decoder/`.
+
 ## Targeted opening recovery at `a1bba49`
 
 The final fitter now retries attachment after wall alignment when unresolved openings coincide with failed room fits. It separates a cell from a merged mask only when measured walls enclose a near-rectangular cell, one source mask covers it, and a uniquely supported opening needs its wall face. Each room used for placement must pass the normal room fitter. Remaining room-fit failures still block export. The retry must preserve accepted room bounds and opening geometry, reduce unresolved openings and keep the room error count at or below its original value. Exterior and interior attachment rules, duplicate handling, canonical validation and inference selection retain their existing criteria.
