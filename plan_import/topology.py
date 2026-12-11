@@ -58,6 +58,7 @@ class Topology:
     unresolved_openings: dict[int, str] = field(default_factory=dict)
     room_fragments: dict[int, list[tuple[float, float, float, float]]] = field(default_factory=dict)
     accepted_openings: set[int] = field(default_factory=set)
+    room_splits: dict[int, list[tuple[float, float, float, float]]] = field(default_factory=dict)
 
     def pixel_preview(self):
         """Geometry in the EXIF-oriented input raster, including partial fits."""
@@ -562,6 +563,19 @@ def place_openings(detected_bays, axes, rooms, ranks):
     return bays, issues
 
 
+def opening_diagnostics(analysis, axes, bays, issues):
+    for source, code in issues.items():
+        kind = analysis.detections[source].kind
+        message = {
+            "ambiguous_opening": f"Baie {kind} : aucun mur compatible.",
+            "opening_adjacency": f"Baie {kind} : mur ou pièces desservies incertains.",
+            "overlapping_openings": "Deux baies détectées se recouvrent sur un mur.",
+        }
+        yield Diagnostic(code=code, message=message[code])
+    if not any(b.kind == "door" and axes[b.wall].exterior for b in bays):
+        yield Diagnostic(code="no_entrance", message="Aucune porte d'entrée identifiable sur les façades détectées.")
+
+
 def align_open_zone_seams(rooms, evidence_by_id, axes, ranks):
     """Move a virtual seam off a facade aperture, preserving the floor union."""
     for ranked in ranks:
@@ -846,14 +860,5 @@ def reconstruct(analysis: ImageAnalysis, *, recover_opening_faces: bool = True) 
         if not any(shell.covers(Point(p)) for p in sides):
             issue("unconnected_wall", "Un mur est isolé hors de l'enveloppe détectée.")
 
-    for source, code in opening_issues.items():
-        kind = analysis.detections[source].kind
-        message = {
-            "ambiguous_opening": f"Baie {kind} : aucun mur compatible.",
-            "opening_adjacency": f"Baie {kind} : mur ou pièces desservies incertains.",
-            "overlapping_openings": "Deux baies détectées se recouvrent sur un mur.",
-        }
-        issue(code, message[code])
-    if not any(b.kind == "door" and axes[b.wall].exterior for b in bays):
-        issue("no_entrance", "Aucune porte d'entrée identifiable sur les façades détectées.")
+    diagnostics.extend(opening_diagnostics(analysis, axes, bays, opening_issues))
     return Topology(axes, rooms, bays, diagnostics, opening_issues, room_fragments)

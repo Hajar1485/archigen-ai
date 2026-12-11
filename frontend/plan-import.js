@@ -69,7 +69,8 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     const showFit = review?.geometry && fittedEdits === JSON.stringify(edits);
     $("img-fit-control").hidden = !showFit;
     if (!showFit) $("img-fit").checked = false;
-    reviewPanel.hidden = !result || (review?.state !== "correction_required" && !manualReview && !edits.length && !history.length);
+    const stale = fittedEdits !== undefined && fittedEdits !== JSON.stringify(edits);
+    reviewPanel.hidden = !result || (review?.state !== "correction_required" && !manualReview && !stale && !edits.length && !history.length);
     const previous = target.value;
     target.replaceChildren();
     if (reviewPanel.hidden) return;
@@ -106,6 +107,12 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     $("img-confirm-opening").hidden = !selected?.proposed || !showFit
       || review.accepted_proposals?.includes(Number(target.value));
     $("img-confirm-opening").disabled = full || drawing;
+    const split = showFit && review.room_splits?.[target.value];
+    $("img-confirm-split").hidden = !split;
+    if (split) {
+      $("img-confirm-split").textContent = "Confirmer la division en " + split.length + " pièces";
+      $("img-confirm-split").disabled = !!drawing || edits.length + cost + split.length - 1 > limit;
+    }
     $("img-draw").disabled = edits.length + cost + retain > limit && !drawing;
     $("img-extend").hidden = !selected || kind !== "wall";
     $("img-extend").disabled = full;
@@ -128,7 +135,8 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       rectangle: parent.value ? "Marquez les deux extrémités de la baie sur le mur surligné."
         : "Marquez deux coins opposés de la zone visible sur le plan."
     };
-    const hint = showFit && review.opening_hints?.[target.value];
+    const hint = split ? "Vérifiez les rectangles verts sur le plan avant de confirmer la division."
+      : showFit && review.opening_hints?.[target.value];
     help.textContent = instructions[drawing] || "";
     $("img-edits").textContent = edits.length + "/" + limit + " corrections. "
       + (full ? "Limite atteinte. Annulez ou révisez une correction." : hint || "Sélection en rose, corrections en vert.");
@@ -193,6 +201,14 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   $("img-extend").addEventListener("click", () => startTool("extend"));
   $("img-split-x").addEventListener("click", () => startTool("splitX"));
   $("img-split-y").addEventListener("click", () => startTool("splitY"));
+  $("img-confirm-split").addEventListener("click", () => {
+    if (busy || drawing || fittedEdits !== JSON.stringify(edits)) return;
+    const split = review?.room_splits?.[target.value];
+    if (!split) return;
+    const [first, ...others] = split.map(([x,y,xx,yy]) => [[x,y],[xx,yy]]);
+    record("replace", first, others);
+    submit(true);
+  });
   $("img-remove").addEventListener("click", () => {
     record("remove");
   });
@@ -246,8 +262,9 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       for (const wall of review.geometry.walls) line(wall, "#223879", 2);
       for (const bay of review.geometry.openings) line(bay.points, bay.kind === "door" ? "#d56912" : "#0099cf", 4);
     }
-    if (!reviewPanel.hidden && $("img-fragments").checked) {
-      for (const [x,y,xx,yy] of review.room_fragments[target.value]) {
+    if (!reviewPanel.hidden && ($("img-fragments").checked || !$("img-confirm-split").hidden)) {
+      const regions = $("img-fragments").checked ? review.room_fragments : review.room_splits;
+      for (const [x,y,xx,yy] of regions[target.value]) {
         overlay.append(shape("rect", {x,y,width:xx-x,height:yy-y,fill:"none",stroke:"#008348",
           "stroke-width":"3","vector-effect":"non-scaling-stroke"}));
       }

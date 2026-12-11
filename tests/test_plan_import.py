@@ -107,6 +107,34 @@ def test_optimizer_cannot_discard_an_unattached_aperture_or_invent_a_wall(analys
     assert failed.walls == original.walls
 
 
+def test_wall_first_draft_keeps_unhosted_bay_and_rechecks_split(monkeypatch, analysis):
+    from plan_import import topology
+
+    # A shared zone in the second cell, an entrance in the first, and one
+    # orphan window. The orphan must block export, not every other attachment.
+    analysis.detections[5].points = [(55,55),(345,55),(345,125),(195,125),(195,245),(55,245)]
+    analysis.detections[6] = rectangle("room",205,125,345,245,"bedroom")
+    analysis.detections.append(rectangle("window",75,80,105,90))
+    monkeypatch.setattr(topology, "opening_room_regions", lambda *args: ([], {}))
+    monkeypatch.setattr(worker, "ask", lambda _: analysis)
+    scale = dict(x1=50, y1=50, x2=350, y2=50, known_dimension_m=6)
+    draft = upload(scale).json()
+    review = draft["review"]
+    assert "plan" not in draft and review["state"] == "correction_required"
+    assert review["targets"] == [5, 10]
+    assert len(review["geometry"]["openings"]) == 3
+    assert review["room_splits"] == {"5": [[55,55,195,245],[205,55,345,125]]}
+    changes = dict(evidence_key=review["evidence_key"], edits=[
+        dict(action="replace", target=5, kind="room", corners=[[55,55],[195,245]]),
+        dict(action="add", kind="room", corners=[[205,55],[345,125]])])
+    checked = upload(dict(scale, corrections=json.dumps(changes))).json()
+    assert "plan" not in checked and 10 in checked["review"]["targets"]
+    changes["edits"].append(dict(action="remove", target=10, kind="window"))
+    result = upload(dict(scale, corrections=json.dumps(changes))).json()
+    assert result["review"]["state"] == "assisted"
+    assert len(result["plan"]["rooms"]) == 3 and len(result["plan"]["openings"]) == 3
+
+
 def test_assisted_import_uses_original_evidence_and_preserves_metric_validation(monkeypatch, analysis):
     displaced = deepcopy(analysis.detections[-1])
     analysis.detections[-1] = rectangle("window",260,90,310,100)

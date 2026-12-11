@@ -33,7 +33,8 @@ def import_plan(image: bytes, known_dimension_m: float | None,
         targets = review_targets(working, topology, hints)
         added = [f"added-{i}" for i,e in enumerate(corrections.edits) if e.action == "add"] if corrections else []
         identifiers = original + added
-        review["targets"] = [identifiers[i] for i in targets]
+        review["targets"] = [identifiers[i] for i in dict.fromkeys([*topology.room_splits, *targets])]
+        review["room_splits"] = {str(identifiers[i]): bounds for i, bounds in topology.room_splits.items()}
         review["opening_hints"] = {str(identifiers[i]): hint for i,hint in hints.items()}
         review["room_fragments"] = {str(identifiers[i]): bounds for i, bounds in topology.room_fragments.items()}
         review["accepted_proposals"] = sorted(identifiers[i] for i in topology.accepted_openings)

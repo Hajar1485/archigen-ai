@@ -8,8 +8,8 @@ from shapely.geometry import LineString, box
 from shapely.ops import polygonize, unary_union
 
 from .analysis import Diagnostic
-from .topology import (Bay, RoomFit, Topology, append_bay, attach_opening_proposals, attached_opening, clear_cells,
-                       contact_axes, opening_candidates, polygon, reconstruct)
+from .topology import (RoomFit, Topology, attach_opening_proposals, clear_cells, contact_axes,
+                       opening_candidates, opening_diagnostics, place_openings, polygon, reconstruct)
 
 
 def _room_pieces(detections, cells, solid):
@@ -102,17 +102,63 @@ def _connected(lines):
     return len(reached) == len(lines)
 
 
-def _solve_graph(analysis, base, deadline):
+def _preserves_fit(base, rooms, bays):
+    """Match by floor footprint, never by IDs renumbered during cell splitting."""
+    mapping = {}
+    rectangles = {r.id: box(*r.bounds) for r in rooms}
+    for old in base.rooms:
+        floor = box(*old.bounds)
+        matches = [r.id for r in rooms if r.label == old.label
+                   and floor.intersection(rectangles[r.id]).area >= .78*max(floor.area, rectangles[r.id].area)]
+        if len(matches) != 1 or matches[0] in mapping.values():
+            return False
+        mapping[old.id] = matches[0]
+    placed = {(b.kind, b.wall, b.offset, b.width, tuple(b.rooms)) for b in bays}
+    return all((b.kind, b.wall, b.offset, b.width, tuple(mapping[r] for r in b.rooms)) in placed
+               for b in base.bays)
+
+
+def _review_splits(analysis, groups, rooms, recovered, solid, base):
+    """Offer complete wall-separated splits, never a subset of a source mask."""
+    sources = {id(d): i for i, d in enumerate(analysis.detections)}
+    by_source = defaultdict(list)
+    for index, (item, _) in enumerate(groups, 1):
+        by_source[sources[id(item)]].append(f"room-{index}")
+    fitted = {r.id: r.bounds for r in rooms}
+    # Replaying just a split cannot reproduce a simultaneous change to a
+    # neighbouring room. Don't offer a one-click correction in that case.
+    existing = {tuple(round(v, 5) for v in r.bounds) for r in base.rooms}
+    if not existing <= {tuple(round(v, 5) for v in r.bounds) for r in rooms}:
+        return {}
+    adjacent = {room for bay in recovered for room in bay.rooms}
+    splits = {}
+    for source, ids in by_source.items():
+        if len(ids) < 2 or not adjacent.intersection(ids) or not set(ids) <= fitted.keys():
+            continue
+        bounds = [fitted[key] for key in ids]
+        if all(tuple(round(v, 5) for v in b) in existing for b in bounds):
+            continue
+        floor = unary_union([box(*b) for b in bounds])
+        original = polygon(analysis.detections[source]).difference(solid)
+        if floor.intersection(original).area >= .88*max(original.area, floor.area):
+            splits[source] = bounds
+    return splits
+
+
+def _solve_graph(analysis, base, deadline, *, draft=False):
     # Only the coupled room/attachment stages can be replaced by this solver.
     replaceable = {"irregular_room", "overlapping_rooms", "opening_adjacency",
                    "ambiguous_opening", "no_entrance", "overlapping_openings"}
+    if draft:
+        replaceable.add("unconnected_wall")
     if any(d.severity == "error" and d.code not in replaceable for d in base.diagnostics):
         return None
     axes = base.walls
     if not axes or len(axes) > 80:
         return None
     lines = [LineString([w.point(w.lo), w.point(w.hi)]) for w in axes]
-    if not _connected(lines):
+    connected = _connected(lines)
+    if not connected and not draft:
         return None
     cells = list(polygonize(unary_union(lines)))
     shell = unary_union(cells)
@@ -120,19 +166,23 @@ def _solve_graph(analysis, base, deadline):
         return None
     clear, solid = clear_cells(cells, axes)
     groups = _room_pieces([d for d in analysis.detections if d.kind == "room"], clear, solid)
-    openings = [d for i, d in enumerate(analysis.detections)
+    openings = [(i, d, polygon(d)) for i, d in enumerate(analysis.detections)
                 if i not in analysis.opening_proposals and d.kind in ("door", "window")]
     if not groups or len(groups) > 24 or not openings or len(openings) > 48:
         return None
     from ortools.sat.python import cp_model
 
     model = cp_model.CpModel()
-    choices, terms = [], []
+    choices, terms, missing = [], [], []
     for index, (source, group) in enumerate(groups, 1):
         if monotonic() >= deadline:
             return None
         fits = _rectangles(source, group, index, axes, shell, solid)
         if not fits:
+            if draft:
+                missing.append(Diagnostic(code="irregular_room",
+                    message=f"Zone {index} : contour à corriger sur le réseau de murs."))
+                continue
             return None
         options = []
         for score, room in fits:
@@ -149,10 +199,10 @@ def _solve_graph(analysis, base, deadline):
             X, Y, XX, YY = s.bounds
             if min(xx, XX) > max(x, X)+1e-7 and min(yy, YY) > max(y, Y)+1e-7:
                 model.add_at_most_one(a, b)
-    ranks = [opening_candidates(polygon(o), axes) for o in openings]
+    ranks = [opening_candidates(shape, axes) for _, _, shape in openings]
     entrances = []
     on_wall = defaultdict(list)
-    for opening, ranked in zip(openings, ranks, strict=True):
+    for (source, opening, _), ranked in zip(openings, ranks, strict=True):
         if monotonic() >= deadline:
             return None
         parents = []
@@ -179,12 +229,19 @@ def _solve_graph(analysis, base, deadline):
             if wall.exterior and opening.kind == "door":
                 entrances.append(parent)
             terms.append(-round(100*cost*opening.score)*parent)
+        if draft and source in base.unresolved_openings:
+            # One unsupported bay must not suppress an entire connected set of
+            # room faces. A deferred observation remains an explicit error.
+            deferred = model.new_bool_var("")
+            parents.append(deferred)
+            terms.append(-round(1000*opening.score)*deferred)
         if not parents:
             return None
         model.add_exactly_one(parents)
-    if not entrances:
-        return None
-    model.add(sum(entrances) >= 1)
+    if not draft:
+        if not entrances:
+            return None
+        model.add(sum(entrances) >= 1)
     model.maximize(sum(terms))
     remaining = deadline-monotonic()
     if remaining <= 0:
@@ -198,21 +255,37 @@ def _solve_graph(analysis, base, deadline):
     floor = unary_union([box(*room.bounds) for room in rooms])
     interior = shell.difference(solid)
     observed = unary_union([part for _, part in groups])
-    if (floor.intersection(interior).area < .86*interior.area
-            or floor.intersection(observed).area < .88*observed.area):
-        return None
-    bays = []
-    for opening, ranked in zip(openings, ranks, strict=True):
-        match = attached_opening(ranked, axes, rooms)
-        if match is None:
-            return None
-        i, lo, hi, refs = match
-        if not append_bay(bays, Bay(opening.kind, i, lo-axes[i].lo, hi-lo, refs), axes[i].thickness):
-            return None
-    if not any(b.kind == "door" and axes[b.wall].exterior for b in bays):
-        return None
+    covered = (floor.intersection(interior).area >= .86*interior.area
+               and floor.intersection(observed).area >= .88*observed.area)
+    bays, pending = place_openings(openings, axes, rooms, ranks)
+    errors = list(opening_diagnostics(analysis, axes, bays, pending))
     walls = [replace(w, rooms=[r.id for r in rooms if contact_axes(w, r)]) for w in axes]
     warnings = [d for d in base.diagnostics if d.severity == "warning"]
+    if draft:
+        if (not pending.keys() < base.unresolved_openings.keys()
+                or not _preserves_fit(base, rooms, bays)):
+            return None
+        errors.extend(missing)
+        errors.extend(d for d in base.diagnostics if d.code == "unconnected_wall" and d.severity == "error")
+        if not connected:
+            errors.append(Diagnostic(code="unconnected_wall",
+                message="Une cloison reste isolée. Vérifiez ses extrémités avant de valider."))
+        if not covered and not missing:
+            errors.append(Diagnostic(code="irregular_room", message="Surface intérieure à vérifier."))
+        # Partial optimization is for repair only. Never promote its result to
+        # an automatic plan, even if an optional proposal later adds an entrance.
+        if not any(d.code != "no_entrance" for d in errors):
+            return None
+        warnings.append(Diagnostic(code="partial_wall_fit", severity="warning",
+            message="Ajustement partiel sur les murs détectés. Vérifiez les zones restantes."))
+        previous = {(b.kind, b.wall, b.offset, b.width) for b in base.bays}
+        recovered = [b for b in bays if (b.kind, b.wall, b.offset, b.width) not in previous]
+        splits = _review_splits(analysis, groups, rooms, recovered, solid, base)
+        fragments = {i: bounds for i, bounds in base.room_fragments.items() if i not in splits
+                     and all(any(box(*b).equals_exact(box(*r.bounds), 1e-5) for r in rooms) for b in bounds)}
+        return Topology(walls, rooms, bays, warnings + errors, pending, fragments, room_splits=splits)
+    if errors or not covered:
+        return None
     warnings.append(Diagnostic(code="global_fit", severity="warning",
                                message="Pièces et baies ajustées ensemble sur les murs détectés."))
     return Topology(walls, rooms, bays, warnings)
@@ -265,4 +338,14 @@ def _resolve_primary(analysis):
             result.diagnostics.append(Diagnostic(code="global_wall_fit", severity="warning",
                 message="Raccords de murs retenus selon le masque dense et la géométrie des pièces."))
             return result
+    if (base.unresolved_openings and monotonic() < deadline
+            and any(d.code in {"irregular_room", "overlapping_rooms"} for d in base.diagnostics)):
+        draft = _solve_graph(analysis, base, deadline, draft=True)
+        if draft is not None:
+            if analysis.opening_proposals:
+                prior = attach_opening_proposals(analysis, base)
+                trial = attach_opening_proposals(analysis, draft)
+                if not _preserves_fit(prior, trial.rooms, trial.bays):
+                    return base
+            return draft
     return base
