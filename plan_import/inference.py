@@ -294,6 +294,36 @@ def decode(image: bytes, prediction: Prediction, junctions: list[Junction] | Non
     return with_openings.model_copy(update={"peak_working_set_mib": _peak_memory()})
 
 
+def extract_drawing(image, mode="auto"):
+    from .classical import extract
+    from .raster_geometry import from_bands
+
+    if mode == "cnn":
+        return analyze(image)
+    if mode == "trace":
+        return extract(image, trace=True)
+    try:
+        bands = extract(image)
+    except ImportError:
+        if mode == "auto":
+            return analyze(image)
+        raise
+    if mode == "bands":
+        return bands
+    fitted = from_bands(bands)
+    if (not any(d.severity == "error" for d in fitted.diagnostics)
+            and any(b.kind == "window" for b in fitted.bays)):
+        return bands
+    try:
+        prediction = analyze(image)
+    except (RuntimeError, ImportError, OSError, UnsupportedResolution, subprocess.CalledProcessError) as exc:
+        print(f"Repli indisponible : {exc}", file=sys.stderr)
+        return bands
+    if not any(item.kind == "room" for item in prediction.detections):
+        return bands
+    return prediction
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("image", nargs="?", type=Path)
@@ -304,13 +334,15 @@ def main():
         for line in sys.stdin.buffer:
             try:
                 with redirect_stdout(sys.stderr):
-                    analysis = analyze(base64.b64decode(line.strip(), validate=True))
+                    mode, _, payload = line.strip().rpartition(b" ")
+                    analysis = extract_drawing(base64.b64decode(payload, validate=True),
+                                               mode.decode("ascii") or "auto")
                 result = {"analysis": analysis.model_dump(mode="json")}
             except InvalidImage as exc:
                 result = {"error": str(exc), "code": "invalid_image"}
             except Exception as exc:
-                print(f"CubiCasa5K: {type(exc).__name__}: {exc}", file=sys.stderr)
-                result = {"error": "Le moteur CubiCasa5K n'a pas pu analyser cette image.",
+                print(f"Import de plan: {type(exc).__name__}: {exc}", file=sys.stderr)
+                result = {"error": "L’analyse du dessin a échoué. Essayez le tracé manuel.",
                           "code": "inference_unavailable"}
             print(json.dumps(result, allow_nan=False), flush=True)
         return

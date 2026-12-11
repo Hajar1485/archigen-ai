@@ -45,7 +45,7 @@ def status() -> dict[str, dict]:
                 from plan_import.worker import readiness
 
                 if fn is import_plan and not readiness():
-                    raise ModuleUnavailable("Le moteur CubiCasa5K local n'est pas configuré.")
+                    raise ModuleUnavailable("L’environnement local de lecture des plans n’est pas configuré.")
             out[name] = {"available": True, "module": module_name}
         except ModuleUnavailable as e:
             out[name] = {"available": False, "module": module_name, "reason": str(e)}

@@ -1,16 +1,34 @@
 # Importer un plan architectural par vision
 
-Le module transforme une image PNG ou JPEG en candidats CubiCasa5K et en
-polygones, puis reconstruit un graphe orthogonal et le calibre. Le contrat
+Le module mesure les murs et les baies d’un dessin PNG ou JPEG orthogonal
+avec OpenCV. Il reconstruit les surfaces intérieures à partir des murs et
+utilise CubiCasa5K en repli pour les dessins où les indices sont insuffisants.
+Le tracé manuel sur l’image fonctionne aussi à partir d’un brouillon vide. Le contrat
 `Plan` existant reste la sortie. FastAPI transmet le résultat valide aux vues
 SVG et Three.js V2 par le même parcours que les autres plans. Le planificateur,
 Ollama et le calcul thermique sont indépendants de l'import.
+
+## Importer et vérifier
+
+Importez le dessin, lancez l’analyse, puis comparez les murs et les baies
+superposés à l’image. Corrigez les éléments manquants ou décalés si nécessaire.
+Cliquez aux deux extrémités d’une cote imprimée, entrez la longueur en mètres,
+puis relancez l’import. Le JSON métrique est téléchargeable après validation.
+
+Si le contour est difficile à lire, le menu **Lecture du dessin** permet
+de choisir CubiCasa ou **Tracer sur l’image à partir de zéro**. Dans ce dernier
+cas, tracez les bandes de murs par deux coins opposés, vérifiez le contour,
+puis placez les portes et fenêtres. Les pièces sont calculées à partir des murs.
+Les zones de sol rectangulaires peuvent découper un espace continu sans
+ajouter une cloison.
 
 ## Environnement CPU local
 
 Les commandes suivantes utilisent PowerShell depuis la racine. Créer un
 environnement séparé à partir de Python 3.12 et installer les dépendances
-uniquement dans cet environnement.
+uniquement dans cet environnement. OpenCV et le tracé fonctionnent sans les
+poids et les sources CubiCasa5K. PyTorch, les sources et les poids sont requis
+pour le repli CubiCasa5K.
 
 ```powershell
 .venv/Scripts/python -m venv .venv-cv

@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import time
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -197,6 +198,7 @@ async def plan_import(
     x2: float | None = Form(None, ge=0, allow_inf_nan=False),
     y2: float | None = Form(None, ge=0, allow_inf_nan=False),
     corrections: str | None = Form(None, max_length=MAX_EDITS * 256),
+    mode: Literal["auto", "bands", "cnn", "trace"] = Form("auto"),
 ):
     """Image de plan -> JSON commun (module Personne 2)."""
     if image.content_type not in {"image/png", "image/jpeg"}:
@@ -227,7 +229,7 @@ async def plan_import(
         return error(422, "invalid_correction", f"Corrections d’image invalides ({MAX_EDITS} au maximum).")
     try:
         return await run_in_threadpool(module_result, fn, "imported", data, known_dimension_m,
-                                       points=points, include_analysis=True, corrections=edits)
+                                       points=points, include_analysis=True, corrections=edits, mode=mode)
     except Preview as exc:
         return {"status": exc.status, "analysis": exc.analysis.model_dump(mode="json"), "review": exc.review,
                 "seconds": round(time.perf_counter() - started, 3)}

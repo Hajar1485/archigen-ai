@@ -63,7 +63,7 @@ class Diagnostic(Record):
 class ImageAnalysis(Record):
     image_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     model_revision: str
-    checkpoint_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    checkpoint_sha256: str | None = Field(pattern=r"^[a-f0-9]{64}$")
     transform: RasterTransform
     detections: list[Detection] = Field(max_length=600)
     junctions: list[Junction] = Field(max_length=2100)

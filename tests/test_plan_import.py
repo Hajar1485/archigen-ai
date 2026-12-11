@@ -331,6 +331,34 @@ def test_api_invalid_image_and_unavailable_worker(monkeypatch):
         assert response.json()["error"]["code"] == code
 
 
+def test_trace_mode_builds_calibrated_plan_from_empty_draft(monkeypatch, analysis):
+    from common.schema import Plan
+
+    source = analysis.model_copy(update={"model_revision": "trace", "checkpoint_sha256": None,
+                                         "detections": [], "junctions": []})
+    monkeypatch.setattr(worker, "ask", lambda image, mode: source)
+    preview = upload({"mode": "trace"}).json()
+    assert preview["review"]["state"] == "correction_required"
+    assert preview["review"]["geometry"]["walls"] == []
+    form = {"mode": "trace", "x1": "50", "y1": "50", "x2": "350", "y2": "50", "known_dimension_m": "6"}
+    edits = []
+    for item in analysis.detections:
+        if item.kind != "room":
+            edits.append({"action": "add", "kind": item.kind, "corners": [item.points[0], item.points[2]]})
+    def save_edits(items):
+        return upload({**form, "corrections": json.dumps({
+            "evidence_key": preview["review"]["evidence_key"], "edits": items})}).json()
+
+    assert "plan" not in save_edits(edits[:4])
+    response = save_edits(edits)
+    assert response["review"]["state"] == "assisted"
+    plan = Plan.model_validate(response["plan"])
+    assert len(plan.rooms) == 2
+    assert len(plan.openings) == 3
+    assert plan.import_metadata.meters_per_pixel == pytest.approx(.02)
+    assert validate_geometry(plan, completed=True).errors == []
+
+
 def test_transform_with_padding():
     t = RasterTransform(width=200, height=100, resized_width=100, resized_height=50,
                         input_width=128, input_height=64, pad_left=8, pad_top=4)

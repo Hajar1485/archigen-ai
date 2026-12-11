@@ -15,6 +15,8 @@ function polygonPath(points) {
 export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showError }) {
   const $ = id => document.getElementById(id);
   const input = $("img-file"), image = $("img-preview"), overlay = $("img-overlay");
+  const mode = $("img-mode");
+  mode.dataset.active = mode.value;
   const button = $("btn-import"), distance = $("img-dim"), status = $("img-status");
   const reset = $("img-reset"), showDetections = $("img-detections");
   let fileUrl, result, dimensions, points = [], cursor, revision = 0, busy = false;
@@ -25,7 +27,16 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   let history = [];
   const parent = $("img-parent"), exportButton = $("img-export");
   function invalidateExport() { validatedPlan = null; exportButton.hidden = true; }
-  document.addEventListener("plan-changed", invalidateExport);
+  function pendingImport(pending) {
+    const active = pending && !!getPlan();
+    $("img-pending").hidden = !active;
+    $("view3d").hidden = active;
+    $("plan-view").closest(".panel").hidden = active;
+    $("plan-json").hidden = active;
+    $("btn-validate").disabled = active;
+  }
+  $("img-previous").addEventListener("click", () => pendingImport(false));
+  document.addEventListener("plan-changed", () => { invalidateExport(); pendingImport(false); });
   distance.addEventListener("input", invalidateExport);
   exportButton.addEventListener("click", () => {
     if (!validatedPlan || getPlan() !== validatedPlan) { invalidateExport(); return; }
@@ -124,7 +135,9 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     $("img-draw").textContent = drawing ? "Annuler le tracé" : parent.value ? "Placer la baie" : "Tracer le rectangle";
     const errors = result.diagnostics.filter(item => item.severity === "error").length;
     $("img-review-title").textContent = accepted && showFit ? "Vérification du plan" : "Réparation · export bloqué";
-    $("img-guidance").textContent = !showFit ? "Brouillon modifié. Vérifiez en pixels pour actualiser les erreurs et les murs disponibles."
+    $("img-guidance").textContent = result.model_revision === "trace" && !accepted
+      ? "Tracez chaque mur par deux coins opposés, épaisseur comprise. Fermez le contour puis ajoutez les cloisons. Vérifiez le tracé et placez les portes et fenêtres sur leurs murs."
+      : !showFit ? "Brouillon modifié. Vérifiez en pixels pour actualiser les erreurs et les murs disponibles."
       : accepted ? "Comparez le tracé à l’image. Vérifiez aussi les pièces et les baies manquantes."
       : errors + " erreur(s). Fermez les murs, ajustez les pièces, puis rattachez les baies. Vérifiez les pointillés orange.";
     const instructions = {
@@ -168,6 +181,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     for (const corners of extraRooms) edits.push({action:"add", kind:"room", corners});
     $("img-fragments").checked = false;
     invalidateExport();
+    pendingImport(true);
     diagnostics([]);
     status.textContent = "Brouillon à vérifier. Le plan métrique affiché reste celui du dernier import validé.";
     stopDrawing(); refreshReview(); redraw();
@@ -243,6 +257,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
         }
         const title = shape("title", {});
         title.textContent = candidate.edited ? labels[candidate.kind] + " · correction manuelle"
+          : !result.checkpoint_sha256 ? labels[candidate.kind] + " · tracé mesuré"
           : `${labels[candidate.kind]} · ${candidate.label} · ${Math.round(candidate.score * 100)} %`;
         path.append(title);
         overlay.append(path);
@@ -379,11 +394,28 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     $("img-diagnostics").hidden = !items.length;
   }
 
+  mode.addEventListener("change", () => {
+    if (edits.length && !confirm("Changer de méthode efface les corrections. Continuer ?")) {
+      mode.value = mode.dataset.active;
+      return;
+    }
+    mode.dataset.active = mode.value;
+    if (!input.files.length) return;
+    clearTimeout(wallCheck);
+    result = review = fittedEdits = fittedWalls = undefined;
+    edits = []; history = []; manualReview = false;
+    stopDrawing(); refreshReview(); invalidateExport(); redraw();
+    submit(true);
+  });
   input.addEventListener("change", () => {
     clearTimeout(wallCheck);
     fittedWalls = undefined;
     revision++;
     invalidateExport();
+    pendingImport(!!input.files.length);
+    mode.dataset.active = mode.value;
+    fittedEdits = undefined;
+    $("img-fit").checked = false;
     result = null;
     review = null;
     manualReview = false;
@@ -409,6 +441,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     status.textContent = "Sélectionnez deux points de référence, ou analysez en pixels.";
     $("img-stage").hidden = false;
     redraw();
+    if (mode.value === "trace") submit(true);
   });
   overlay.addEventListener("click", event => {
     if (!dimensions || busy) return;
@@ -463,6 +496,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     }
     const form = new FormData();
     form.append("image", file);
+    form.append("mode", mode.value);
     if (edits.length) form.append("corrections", JSON.stringify({evidence_key:review.evidence_key, edits}));
     if (!previewOnly && distance.value) form.append("known_dimension_m", distance.value);
     if (!previewOnly && points.length === 2) {
@@ -472,6 +506,9 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     const request = revision;
     invalidateExport();
     const previous = getPlan();
+    pendingImport(true);
+    mode.disabled = true;
+    input.disabled = true;
     busy = button.disabled = reset.disabled = true;
     reviewPanel.disabled = true;
     distance.disabled = true;
@@ -486,7 +523,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       fittedEdits = JSON.stringify(edits);
       fittedWalls = JSON.stringify(edits.filter(e => e.kind === "wall"));
       refreshReview();
-      if (previewOnly && review?.geometry) $("img-fit").checked = true;
+      if (review?.geometry && (previewOnly || !result?.checkpoint_sha256)) $("img-fit").checked = true;
       if (result) {
         const original = [result.transform.width, result.transform.height];
         if (dimensions && dimensions.some((value, i) => value !== original[i])) {
@@ -511,7 +548,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
         status.textContent = "Analyse terminée. Relancez l'import pour afficher ce plan.";
       } else {
         status.textContent = response.status === "invalid_calibration" ? "Corrigez la référence de calibration."
-          : review?.state === "unsupported" ? "Les indices sont insuffisants pour cet import. Vérifiez la lisibilité et isolez un seul niveau."
+          : review?.state === "unsupported" ? "Choisissez « Tracer sur l’image à partir de zéro » pour commencer manuellement."
           : review?.state === "correction_required" ? "Réparation en cours. Corrigez les erreurs sur l’image avant l’export."
           : previewOnly ? "Ajustement vérifié en pixels. Contrôlez la superposition puis confirmez l’import avec une cote."
           : response.status === "calibration_required"
@@ -525,6 +562,8 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       }
     } finally {
       busy = button.disabled = false;
+      mode.disabled = false;
+      input.disabled = false;
       reviewPanel.disabled = false;
       distance.disabled = false;
       reset.disabled = !points.length;

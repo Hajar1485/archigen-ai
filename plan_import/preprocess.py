@@ -15,14 +15,11 @@ class UnsupportedResolution(InvalidImage):
     """The raster is valid but its short side is too small at this resolution."""
 
 
-def prepare(image: bytes, longest: int = 512):
+def read_raster(image: bytes):
     from PIL import Image, ImageOps, UnidentifiedImageError
-    import numpy as np
 
     if not image or len(image) > MAX_BYTES:
         raise InvalidImage("Image vide ou supérieure à 15 Mio.")
-    if not 128 <= longest <= 768:
-        raise ValueError("Résolution réseau attendue entre 128 et 768 pixels.")
     try:
         with Image.open(BytesIO(image), formats=["PNG", "JPEG"]) as source:
             if source.width * source.height > MAX_PIXELS:
@@ -34,13 +31,23 @@ def prepare(image: bytes, longest: int = 512):
     except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as exc:
         raise InvalidImage("Impossible de décoder cette image PNG ou JPEG.") from exc
 
-    width, height = oriented.size
+    rgb = Image.new("RGB", oriented.size, "white")
+    rgb.paste(oriented, mask=oriented.getchannel("A"))
+    return rgb, orientation if orientation in range(1, 9) else 1
+
+
+def prepare(image: bytes, longest: int = 512):
+    from PIL import Image
+    import numpy as np
+
+    if not 128 <= longest <= 768:
+        raise ValueError("Résolution réseau attendue entre 128 et 768 pixels.")
+    rgb, orientation = read_raster(image)
+    width, height = rgb.size
     scale = longest / max(width, height)
     resized_width, resized_height = max(1, round(width * scale)), max(1, round(height * scale))
     if min(resized_width, resized_height) < 32:
         raise UnsupportedResolution("Proportions d'image incompatibles avec l'analyse du plan.")
-    rgb = Image.new("RGB", oriented.size, "white")
-    rgb.paste(oriented, mask=oriented.getchannel("A"))
     # The network downsamples repeatedly. Use minimal padding to multiples of 32.
     input_width = ((resized_width + 31) // 32) * 32
     input_height = ((resized_height + 31) // 32) * 32

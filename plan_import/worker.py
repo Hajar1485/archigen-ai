@@ -26,9 +26,7 @@ def executable():
 
 
 def readiness():
-    weights = Path(os.environ.get("ARCHIGEN_CV_WEIGHTS", ROOT / ".local-review/model_best_val_loss_var.pkl"))
-    source = Path(os.environ.get("ARCHIGEN_CV_SOURCE", ROOT / ".local-review/cubicasa5k"))
-    return executable().is_file() and weights.is_file() and source.is_dir()
+    return executable().is_file()
 
 
 class Worker:
@@ -37,11 +35,12 @@ class Worker:
         self.lock = threading.Lock()
         self.responses = Queue(maxsize=2)
         self.cached = None
+        self.cached_mode = None
 
     def start(self):
         if not readiness():
             raise WorkerError("inference_unavailable",
-                              "Configurez l'environnement CV, les sources et le checkpoint CubiCasa5K.")
+                              "Configurez l'environnement de lecture des plans.")
         self.responses = Queue(maxsize=2)
         self.process = subprocess.Popen([str(executable()), "-m", "plan_import.inference", "--worker"],
                                         cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -61,17 +60,17 @@ class Worker:
             self.process.stdout.close()
             self.process = None
 
-    def ask(self, image):
+    def ask(self, image, mode="auto"):
         if not self.lock.acquire(blocking=False):
             raise WorkerError("inference_busy", "Une image est déjà en cours d'analyse.")
         try:
             fingerprint = hashlib.sha256(image).hexdigest()
-            if self.cached is not None and self.cached.image_sha256 == fingerprint:
+            if self.cached_mode == mode and self.cached is not None and self.cached.image_sha256 == fingerprint:
                 return self.cached
             if self.process is None or self.process.poll() is not None:
                 self.stop()
                 self.start()
-            self.process.stdin.write(base64.b64encode(image) + b"\n")
+            self.process.stdin.write(mode.encode("ascii") + b" " + base64.b64encode(image) + b"\n")
             self.process.stdin.flush()
             response = self.responses.get(timeout=120)
             if response is None:
@@ -83,6 +82,7 @@ class Worker:
             if analysis.image_sha256 != fingerprint:
                 raise ValueError("L'analyse ne correspond pas à l'image.")
             self.cached = analysis
+            self.cached_mode = mode
             return analysis
         except (OSError, Empty, ValueError) as exc:
             self.stop()

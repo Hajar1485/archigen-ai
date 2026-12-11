@@ -29,6 +29,9 @@
 
 <main>
   <section id="tab-design" class="tab">
+    <p id="img-pending" class="panel" hidden>Import en cours de vérification. La maquette et le plan 2D apparaîtront après validation.
+      <button type="button" class="secondary" id="img-previous">Revoir le plan précédent</button>
+    </p>
     <section id="view3d" class="panel" data-state="empty" aria-labelledby="viewer-title">
       <div class="viewer-heading">
         <h2 id="viewer-title">Maquette 3D</h2>
@@ -89,6 +92,13 @@
 
         <label for="img-file">Importer un plan (PNG ou JPEG)</label>
         <input type="file" id="img-file" accept="image/png,image/jpeg">
+        <label for="img-mode">Lecture du dessin</label>
+        <select id="img-mode">
+          <option value="auto">Automatique</option>
+          <option value="bands">Suivre les traits du dessin</option>
+          <option value="cnn">Autre détection (CubiCasa)</option>
+          <option value="trace">Tracer sur l’image à partir de zéro</option>
+        </select>
         <div id="img-stage" class="import-stage" hidden>
           <img id="img-preview" alt="Aperçu du plan importé">
           <svg id="img-overlay" tabindex="0" aria-label="Calibration et corrections. Flèches pour déplacer le curseur, Entrée pour placer un point, Échap pour annuler." aria-describedby="img-tool-help"></svg>

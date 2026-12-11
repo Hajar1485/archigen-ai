@@ -1,5 +1,29 @@
 # CubiCasa5K fine-tuning pilot
 
+## OpenCV workflow for dimensioned drawings
+
+Automatic mode first measures thick horizontal and vertical wall strokes. OpenCV filters thin annotation strokes, tracks supported gaps, and recognizes symbols for glazed bays and door leaves. The directional wall filter adapts the straight-run idea from PR #6 without importing its metric assumptions. When this path cannot produce a closed, usable draft with supported exterior and glazing evidence, the worker can use the existing CubiCasa5K path. Users can also select either method in the import panel.
+
+The measured wall network goes directly to pixel geometry. Enclosed floor area is partitioned into rectangles for the canonical schema without generating new walls at their seams. The importer attaches openings to measured faces, applies the two-point metric calibration, runs the existing completed geometry checks and publishes through the existing 2D and Three.js views. A failed import holds the previous model behind an explicit restore button. Tracing starts from a blank overlay and reuses the wall, room and opening edit controls.
+
+### Focused acceptance
+
+| Drawing | Calibration | Walls | Floor rectangles | Doors / windows | Correction edits | OpenCV processing |
+|---|---:|---:|---:|---:|---:|---:|
+| Sacramento studio | 20 ft = 6.096 m | 12 | 8 | 5 / 5 | 0 | 283 ms |
+| Sacramento one-bedroom | 20 ft = 6.096 m | 17 | 13 | 7 / 6 | 0 | 166 ms |
+| Santa Clara two-bedroom | 32 ft = 9.7536 m | 16 | 13 | 7 / 5 | 0 | 189 ms |
+
+Each produced a calibrated canonical JSON download and rendered in the two viewers. Visual checks compared the dwelling envelope, partitions and detected doors and windows with the source overlays. The porch and external equipment stayed outside the building geometry. On the studio the existing CNN fit had two floor regions, two attached openings and six unresolved opening diagnostics. OpenCV recovered the enclosed floor and attached ten openings. The CNN recorded 7.95 s for inference and 3.88 s for postprocessing. The OpenCV column measures extraction, excluding worker startup and browser interaction. The first studio preview API request took 2.34 s including startup.
+
+The studio was also replayed from an empty guided draft in the browser. A script drew 12 wall bands and 10 openings, then checked calibration, validation, download and both views. These 22 traced elements measure scripted edits only. Human correction time and time savings remain unmeasured.
+
+The previous five browser imports still pass through automatic selection with the CNN fallback and preserve their pixel geometry, opening kinds and attachments. Four match the prior metric geometry exactly. The two calibration clicks for the 400 sq ft Carpinteria drawing differed by a combined 1.4 px along the measured span. Its scale changed by 0.20%, and all pixel coordinates agree after removing that scale factor.
+
+Regression results were 173 application tests passed with four skipped, 28 isolated CV tests passed, and 17 JavaScript tests passed. Browser checks covered download parity with the validated payload, both viewers, guided tracing and hiding the previous model after an invalid upload.
+
+The three drawings are a focused acceptance check for axis-aligned, high-contrast construction drawings. Room types are generic in the classical path. One physical room may require several floor rectangles, and the existing access checker can warn about those rectangles across open floor seams. Door heights and window sills retain the import defaults when the drawing supplies no vertical measurements. Check the source overlay for missed symbols on other drawing styles, including unfilled walls and unusual door symbols. Results, source references, overlays, and browser captures are local in `.local-review/experiments/human-usability/`.
+
 ## Wall-first repair drafts at `c79b2cd`
 
 **Decision.** Retain for supervised repair. The fallback recovers substantial opening evidence in incomplete drafts. Automatic delivery remains unreliable. Keep the original checkpoint, secondary decoder, existing automatic path and completed geometry validation. No training or independent evaluation was run.

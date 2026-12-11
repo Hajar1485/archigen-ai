@@ -6,20 +6,22 @@ from .worker import worker
 
 def import_plan(image: bytes, known_dimension_m: float | None,
                 *, points: tuple[Point, Point] | None = None, include_analysis: bool = False,
-                corrections=None) -> dict:
+                corrections=None, mode="auto") -> dict:
     from hashlib import sha256
     from .conversion import Preview, convert
     from .corrections import (MAX_EDITS, CorrectionError, apply_edits, delivery_state,
                               evidence_key, repairable_source, review_targets)
     from .optimizer import resolve
+    from .classical import REVISION
+    from .raster_geometry import from_bands
 
-    analysis = worker.ask(image)
+    analysis = worker.ask(image) if mode == "auto" else worker.ask(image, mode)
     if corrections and not repairable_source(analysis):
         raise CorrectionError("L’image ne contient pas de structure exploitable à corriger.")
     reference = None if points is None or known_dimension_m is None else Reference(
         start=points[0], end=points[1], distance_m=known_dimension_m)
     working = apply_edits(analysis, corrections) if corrections else analysis
-    topology = resolve(working)
+    topology = from_bands(working) if analysis.model_revision in (REVISION, "trace") else resolve(working)
     review = {"state": delivery_state(analysis, topology.diagnostics, bool(corrections)),
               "evidence_key": evidence_key(analysis), "max_edits": MAX_EDITS}
     if include_analysis and review["state"] != "unsupported":

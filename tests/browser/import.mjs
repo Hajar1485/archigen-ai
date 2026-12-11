@@ -37,9 +37,14 @@ async function checkImport() {
   const preview = await waitImport();
   assert.equal(preview.status, "calibration_required");
   assert.ok(preview.analysis.detections.some(d => d.kind === "wall"));
-  assert.match(preview.analysis.checkpoint_sha256, /^[a-f0-9]{64}$/);
-  if (process.env.ARCHIGEN_CV_SHA256)
-    assert.equal(preview.analysis.checkpoint_sha256, process.env.ARCHIGEN_CV_SHA256);
+  if (preview.analysis.model_revision === "opencv-bands-v1") {
+    assert.equal(preview.analysis.checkpoint_sha256, null);
+    assert.ok(await page.isChecked("#img-fit"));
+  } else {
+    assert.match(preview.analysis.checkpoint_sha256, /^[a-f0-9]{64}$/);
+    if (process.env.ARCHIGEN_CV_SHA256)
+      assert.equal(preview.analysis.checkpoint_sha256, process.env.ARCHIGEN_CV_SHA256);
+  }
   await page.waitForSelector("#img-overlay .detection");
   assert.equal(await page.locator("#plan-json").inputValue(), original);
   await stage.screenshot({path: output + "/cv-02-detections.png"});
@@ -188,6 +193,8 @@ async function checkImport() {
   assert.equal(await page.locator("#plan-json").inputValue(), validJson);
   assert.equal(await page.locator("#plan-view").innerHTML(), validSvg);
   assert.equal(await page.locator('#view3d[data-state="ready"] canvas').count(), 1);
+  assert.ok(await page.isHidden("#view3d"));
+  assert.ok(await page.isHidden("#plan-view"));
   assert.deepEqual(errorLogs, []);
   console.log(JSON.stringify({image, rooms:result.plan.rooms.length, walls:result.plan.walls.length,
     openings:result.plan.openings.length, scale:result.plan.import_metadata.meters_per_pixel,

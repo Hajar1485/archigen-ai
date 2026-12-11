@@ -83,6 +83,10 @@ def apply_edits(analysis, changes):
 def repairable_source(analysis):
     """Assess the original evidence even if a draft temporarily removes every room."""
     from .topology import get_axis, polygon
+    from .classical import REVISION
+
+    if analysis.model_revision in ("trace", REVISION):
+        return True
 
     if any(d.severity == "error" for d in analysis.diagnostics):
         return False
