@@ -38,21 +38,58 @@ pour compléter ou corriger les noms et télécharger le JSON mis à jour.
 
 ## Environnement CPU local
 
-Les commandes suivantes utilisent PowerShell depuis la racine. Créer un
-environnement séparé à partir de Python 3.12 et installer les dépendances
-uniquement dans cet environnement. OpenCV et le tracé fonctionnent sans les
-poids et les sources CubiCasa5K. PyTorch, les sources et les poids sont requis
-pour le repli CubiCasa5K.
+Depuis la racine, préparez l’application et les ressources Three.js avec les
+[instructions principales](../README.md#installation-et-validation).
+Créez ensuite l’environnement Python 3.12 de l’import. Cette première étape
+active OpenCV et le tracé manuel.
+
+**Windows PowerShell**
 
 ```powershell
-.venv/Scripts/python -m venv .venv-cv
-.venv-cv/Scripts/python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
-.venv-cv/Scripts/python -m pip install -r plan_import/requirements-cv.txt gdown==5.2.0
+.\.venv\Scripts\python.exe -m venv .venv-cv
+.\.venv-cv\Scripts\python.exe -m pip install -r plan_import/requirements-cv.txt
+```
+
+**Linux**
+
+```sh
+.venv/bin/python -m venv .venv-cv
+.venv-cv/bin/python -m pip install -r plan_import/requirements-cv.txt
+```
+
+Lancez FastAPI depuis l’environnement applicatif `.venv`. Le serveur
+démarre le worker `.venv-cv` au premier import. Dans l’onglet **Plan**,
+le menu **Lecture du dessin** propose **Suivre les traits du dessin** pour
+utiliser OpenCV directement.
+
+### Repli facultatif CubiCasa5K
+
+Installez PyTorch CPU, puis téléchargez les sources épinglées et les poids
+officiels dans `.local-review/`. Les données de formation ou d’évaluation
+ne sont pas requises pour l’import.
+
+**Windows PowerShell**
+
+```powershell
+.\.venv-cv\Scripts\python.exe -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+.\.venv-cv\Scripts\python.exe -m pip install gdown==5.2.0
 New-Item -ItemType Directory -Force .local-review | Out-Null
 git clone https://github.com/CubiCasa/CubiCasa5k.git .local-review/cubicasa5k
 git -C .local-review/cubicasa5k checkout --detach c34440266665a11f4484eb06cd2e4b7d72ad76c1
-.venv-cv/Scripts/gdown 1gRB7ez1e4H7a9Y09lLqRuna0luZO5VRK -O .local-review/model_best_val_loss_var.pkl
+.\.venv-cv\Scripts\gdown.exe 1gRB7ez1e4H7a9Y09lLqRuna0luZO5VRK -O .local-review/model_best_val_loss_var.pkl
 Get-FileHash .local-review/model_best_val_loss_var.pkl -Algorithm SHA256
+```
+
+**Linux**
+
+```sh
+.venv-cv/bin/python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+.venv-cv/bin/python -m pip install gdown==5.2.0
+mkdir -p .local-review
+git clone https://github.com/CubiCasa/CubiCasa5k.git .local-review/cubicasa5k
+git -C .local-review/cubicasa5k checkout --detach c34440266665a11f4484eb06cd2e4b7d72ad76c1
+.venv-cv/bin/gdown 1gRB7ez1e4H7a9Y09lLqRuna0luZO5VRK -O .local-review/model_best_val_loss_var.pkl
+sha256sum .local-review/model_best_val_loss_var.pkl
 ```
 
 Le fichier de la [page officielle des poids](https://drive.google.com/file/d/1gRB7ez1e4H7a9Y09lLqRuna0luZO5VRK/view)
@@ -77,6 +114,8 @@ confiances du modèle. L'analyse indique sa résolution et les passes tentées.
 Une valeur entière de 128 à 768 fixe une seule résolution pour un essai.
 
 ## Démonstration et vérification
+
+L’exemple suivant vérifie le parcours avec le repli CubiCasa5K installé.
 
 ```powershell
 .venv-cv/Scripts/python scripts/draw_cv_demo.py .local-review/cv-drawn-plan.png
@@ -149,9 +188,10 @@ les poids. Le test de décodage nécessite Pillow. Installer pytest dans
 
 `POST /api/plan/import` accepte `image`, `known_dimension_m` et,
 ensemble, `x1`, `y1`, `x2`, `y2`. Le succès conserve
-`{plan, seconds, warnings?}` et ajoute `analysis` pour le producteur
-CubiCasa5K. Une analyse sans publication renvoie `{status, analysis, seconds}`
-et laisse le plan courant intact. Les états sont `calibration_required`,
+`{plan, seconds, warnings?}` et ajoute `analysis` et `review` pour le
+parcours interactif. Une analyse sans publication renvoie
+`{status, analysis, review, seconds}` et conserve le plan précédemment validé.
+Les états sont `calibration_required`,
 `invalid_calibration` et `unsupported_geometry`. Un producteur externe
 historique conserve sa signature (image, longueur). La vérification de santé
 statue sur la configuration du worker sans charger le réseau.

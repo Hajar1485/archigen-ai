@@ -69,6 +69,10 @@ python -m uvicorn api.main:app --reload
 
 Ouvrir `http://127.0.0.1:8000/` pour l’interface et `/docs` pour l’API. L’installation applicative seule utilise `requirements.txt`. Pour une expérimentation explicite, `python -m thermal.train` réécrit les artefacts locaux dans `models/`. La suite pytest entraîne dans un répertoire temporaire.
 
+Pour activer **Importer un plan**, installez l’environnement Python séparé
+`.venv-cv` en suivant le [guide de l’import](plan_import/README.md#environnement-cpu-local).
+Ce guide couvre OpenCV, le repli facultatif CubiCasa5K et le démarrage du serveur.
+
 ## Contrat V1 intégré
 
 La V1 intégrée dans `main` sert de base à cette phase. `common/schema.py` définit le plan métrique, `common/requirements_schema.py` le programme avant placement. Le futur solveur et le futur importeur d’images calibrées fourniront le même plan au frontend, à la 3D et aux calculs thermiques via FastAPI.

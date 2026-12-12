@@ -5,7 +5,15 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+.env.*
+!.env.example
 *.log
+*.tmp
+*.ckpt
+*.pkl
+*.pt
+*.pth
+*.safetensors
 node_modules/
 frontend/assets/
 .local-review/

@@ -1,4 +1,4 @@
-# Install separately in .venv-cv. Install the PyTorch wheel for your device first.
+# Install in .venv-cv. PyTorch is optional for the CubiCasa5K fallback.
 pydantic==2.12.5
 numpy==1.26.4
 scipy==1.13.1
