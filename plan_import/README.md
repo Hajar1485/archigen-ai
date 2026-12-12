@@ -22,6 +22,14 @@ puis placez les portes et fenêtres. Les pièces sont calculées à partir des m
 Les zones de sol rectangulaires peuvent découper un espace continu sans
 ajouter une cloison.
 
+Le plan affiche un seul libellé et compte une seule fois chaque espace
+physique. Sur Windows, la reconnaissance locale des textes lit les noms
+imprimés sur le dessin lorsque la langue est disponible. Elle utilise
+l’anglais par défaut. Définissez `ARCHIGEN_OCR_LANGUAGE=fr-FR` pour un
+dessin en français avec la langue installée. Les espaces sans texte
+reconnu restent sans nom. Après validation, ouvrez **Nommer les espaces**
+pour compléter ou corriger les noms et télécharger le JSON mis à jour.
+
 ## Environnement CPU local
 
 Les commandes suivantes utilisent PowerShell depuis la racine. Créer un

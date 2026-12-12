@@ -1,5 +1,17 @@
 # CubiCasa5K fine-tuning pilot
 
+## Classical CV integration freeze
+
+The three user-operated imports exported metric JSON and interactive 3D without geometry edits. The final browser replay also exported all three with zero geometry edits. The studio shows 5 physical spaces from 8 floor rectangles. The one-bedroom and two-bedroom each show 7 spaces from 13 rectangles. Their respective door and window counts remain 5/5, 7/6 and 7/5.
+
+The Santa Clara type 2 bedroom openings follow the closed leaves across the vertical jamb-to-jamb gaps. On the cropped raster their opening spans are at x=814 and x=1019.5, each from y=495 to y=616. The horizontal strokes are the open leaves shown by the swing symbols. The extractor now requires the arc, leaf root and opposite end of the gap to agree. Existing drawn opening widths represent the wall cuts. The nominal size of the door leaf in the printed schedule is a separate measurement.
+
+The optional `import_metadata.spaces` lists the rectangle IDs in each physical space. The 2D viewer uses one label per space without drawing the internal rectangle seams. The access checker joins floor tiles across unblocked shared edges and uses doors to cross walls. It still reports spaces behind blocked seams or reachable only through windows. No access warnings remained on the three test drawings.
+
+Optional Windows OCR copied BEDROOM 1, BEDROOM 2, BATH and GREAT ROOM from the Santa Clara drawing. The dimensioned Sacramento crops supplied no printed room names, so the spaces start unnamed. The browser verified manual naming, revalidation and export. On hosts without an OCR engine or the requested language, naming is manual.
+
+The five protected browser imports selected the same CNN checkpoint and reproduced their prior pixel and metric walls, rooms and openings exactly. The application suite passed 174 tests with four skips. The isolated CV suite passed 31 tests and the JavaScript suite passed 17. The baseline measurements below precede this refinement. The final evidence is in `.local-review/experiments/human-usability/freeze/`. Keep OpenCV primary and retain the pinned CNN fallback. The three plans verify the focused supported workflow.
+
 ## OpenCV workflow for dimensioned drawings
 
 Automatic mode first measures thick horizontal and vertical wall strokes. OpenCV filters thin annotation strokes, tracks supported gaps, and recognizes symbols for glazed bays and door leaves. The directional wall filter adapts the straight-run idea from PR #6 without importing its metric assumptions. When this path cannot produce a closed, usable draft with supported exterior and glazing evidence, the worker can use the existing CubiCasa5K path. Users can also select either method in the import panel.

@@ -142,6 +142,13 @@
           <button id="img-check" type="button" class="secondary">Vérifier les corrections en pixels</button>
         </fieldset>
         <button type="button" id="img-export" class="secondary" hidden>Télécharger le JSON métrique validé</button>
+        <details id="img-spaces" hidden>
+          <summary>Nommer les espaces</summary>
+          <form id="img-space-form">
+            <div id="img-space-names"></div>
+            <button type="submit">Enregistrer les noms</button>
+          </form>
+        </details>
 
         <label>Ou coller / charger un plan JSON commun</label>
         <textarea id="plan-json" rows="8" spellcheck="false"></textarea>

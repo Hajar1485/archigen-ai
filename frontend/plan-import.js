@@ -24,9 +24,57 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   let review, edits = [], drawing = false, firstCorner, manualReview = false, fittedEdits;
   let fittedWalls, wallCheck;
   let validatedPlan;
+  let importWarnings = [];
   let history = [];
   const parent = $("img-parent"), exportButton = $("img-export");
-  function invalidateExport() { validatedPlan = null; exportButton.hidden = true; }
+  function invalidateExport() {
+    validatedPlan = null;
+    exportButton.hidden = true;
+    $("img-spaces").hidden = true;
+  }
+  function publish(plan, warnings) {
+    setPlan(plan);
+    validatedPlan = getPlan();
+    importWarnings = warnings;
+    exportButton.hidden = false;
+    showWarnings(warnings);
+    const spaces = plan.import_metadata?.spaces ?? [];
+    $("img-spaces").hidden = !spaces.length;
+    $("img-space-names").replaceChildren(...spaces.map((space, i) => {
+      const label = document.createElement("label");
+      const field = document.createElement("input");
+      field.type = "text";
+      field.maxLength = 120;
+      field.value = space.name ?? "";
+      label.append(`Espace ${i + 1}`, field);
+      return label;
+    }));
+  }
+  $("img-space-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const source = validatedPlan;
+    const spaces = source?.import_metadata?.spaces;
+    if (!spaces?.length || source !== getPlan()) return;
+    const form = event.currentTarget;
+    const names = [...form.querySelectorAll("input")];
+    const updated = { ...source, import_metadata: { ...source.import_metadata,
+      spaces: spaces.map((space, i) => ({ ...space, name: names[i].value.trim() })) } };
+    const save = form.querySelector("button");
+    save.disabled = true;
+    try {
+      const result = await api("/api/plan/validate?completed=true&normalized=true", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(updated)
+      });
+      if (validatedPlan !== source || getPlan() !== source) return;
+      publish(result.plan, [...importWarnings.filter(w => !w.startsWith("Accès depuis l'extérieur")),
+        ...result.warnings]);
+      status.textContent = "Noms enregistrés dans le plan et le JSON.";
+    } catch (error) {
+      showError(error.message);
+    } finally {
+      save.disabled = false;
+    }
+  });
   function pendingImport(pending) {
     const active = pending && !!getPlan();
     $("img-pending").hidden = !active;
@@ -539,9 +587,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       }
       const accepted = !review || ["automatic", "assisted"].includes(review.state);
       if (response.plan && accepted && previous === getPlan()) {
-        setPlan(response.plan);
-        validatedPlan = getPlan(); exportButton.hidden = false;
-        showWarnings(response.warnings);
+        publish(response.plan, response.warnings);
         status.textContent = (review?.state === "assisted" ? "Plan métrique corrigé et validé." : "Plan métrique reconstruit automatiquement.")
           + " Comparez les pièces et les ouvertures à l’image avant d’utiliser le JSON.";
       } else if (response.plan) {

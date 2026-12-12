@@ -68,7 +68,8 @@ def convert(analysis: ImageAnalysis, reference: Reference | None, *, topology=No
                     rooms=rooms, walls=walls, openings=openings,
                     import_metadata=dict(image_width_px=analysis.transform.width,
                                          image_height_px=height, scale_status="calibrated",
-                                         meters_per_pixel=scale, scale_provenance=reference.provenance()))
+                                         meters_per_pixel=scale, scale_provenance=reference.provenance(),
+                                         spaces=topology.spaces))
     except ValidationError as exc:
         issues = [Diagnostic(code="invalid_plan", message=e["msg"]) for e in exc.errors()[:12]]
         raise Preview("unsupported_geometry", _report(analysis, issues)) from exc

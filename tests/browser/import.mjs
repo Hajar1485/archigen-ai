@@ -175,11 +175,33 @@ async function checkImport() {
   const planPath = process.env.ARCHIGEN_IMPORT_ARTIFACT_DIR ? output + "/plan.json"
     : output + "/../cv-browser-plan.json";
   await writeFile(planPath, JSON.stringify(result.plan, null, 2));
-  const validJson = await page.locator("#plan-json").inputValue();
   const downloadPromise = page.waitForEvent("download");
   await page.click("#img-export");
   const download = await downloadPromise;
   assert.deepEqual(JSON.parse(await readFile(await download.path(), "utf8")), result.plan);
+  if (process.env.ARCHIGEN_SPACE_COUNT) {
+    const count = Number(process.env.ARCHIGEN_SPACE_COUNT);
+    const spaces = result.plan.import_metadata.spaces;
+    assert.equal(spaces.length, count);
+    assert.equal(spaces.flatMap(s => s.room_ids).length, result.plan.rooms.length);
+    assert.match(await page.locator("#plan-info").textContent(), new RegExp(`^${count} espaces`));
+    assert.ok(!result.warnings.some(w => w.startsWith("Accès depuis l'extérieur")));
+    if (process.env.ARCHIGEN_RENAME_CHECK === "1") {
+      await page.locator("#img-spaces summary").click();
+      await page.locator("#img-space-form input").first().fill("Espace confirmé");
+      await page.locator("#img-space-form button").click();
+      await page.waitForFunction(() => document.querySelector("#img-status").textContent.includes("Noms enregistrés"));
+      assert.equal(await page.locator('#plan-view text[aria-label="Espace confirmé"]').count(), 1);
+      const renamed = page.waitForEvent("download");
+      await page.click("#img-export");
+      const exported = JSON.parse(await readFile(await (await renamed).path(), "utf8"));
+      const expected = structuredClone(result.plan);
+      expected.import_metadata.spaces[0].name = "Espace confirmé";
+      assert.deepEqual(exported, expected);
+      await page.waitForSelector('#view3d[data-state="ready"] canvas');
+    }
+  }
+  const validJson = await page.locator("#plan-json").inputValue();
   const validSvg = await page.locator("#plan-view").innerHTML();
   await page.locator("#img-file").setInputFiles({
     name: "corrompu.png", mimeType: "image/png", buffer: Buffer.from("not a PNG")

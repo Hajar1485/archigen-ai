@@ -91,6 +91,27 @@ def test_disconnected_room_warning(data):
     assert any("bed" in warning for warning in report.warnings)
 
 
+def test_access_uses_open_floor_seams_but_respects_a_partition():
+    plan = Plan.model_validate({
+        "source": "imported",
+        "import_metadata": {"image_width_px": 800, "image_height_px": 600, "scale_status": "calibrated",
+                            "meters_per_pixel": .01, "scale_provenance": "verified reference",
+                            "spaces": [{"id": "living", "room_ids": ["near", "far"]}]},
+        "rooms": [{"id": "near", "x": 0, "y": 0, "w": 2, "h": 2},
+                  {"id": "far", "x": 2, "y": 0, "w": 2, "h": 2}],
+        "walls": [{"id": "facade", "x1": 0, "x2": 4, "y1": -.1, "y2": -.1, "exterior": True}],
+        "openings": [{"id": "entry", "kind": "door", "wall_id": "facade", "offset": .4, "width": .8,
+                      "connected_room_ids": ["near"]}],
+    })
+    assert validate_geometry(plan, completed=True).warnings == []
+    plan.openings[0].kind = "window"
+    assert validate_geometry(plan, completed=True).warnings == ["Accès depuis l'extérieur à vérifier : living"]
+    plan.openings[0].kind = "door"
+    from common.schema import Wall
+    plan.walls.append(Wall(id="partition", x1=2, x2=2, y1=0, y2=2))
+    assert validate_geometry(plan, completed=True).warnings == ["Accès depuis l'extérieur à vérifier : living"]
+
+
 def test_draft_and_integration(data):
     plan = Plan(rooms=data["rooms"])
     assert not validate_geometry(plan).errors

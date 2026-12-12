@@ -60,6 +60,11 @@ class Diagnostic(Record):
     severity: Literal["warning", "error"] = "error"
 
 
+class RoomLabel(Record):
+    text: str = Field(min_length=1, max_length=80)
+    point: Point
+
+
 class ImageAnalysis(Record):
     image_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     model_revision: str
@@ -77,3 +82,5 @@ class ImageAnalysis(Record):
     wall_alternatives: dict[int, Detection] = Field(default_factory=dict, max_length=12)
     # Detection indices proposed by dense decoding. True allows automatic placement.
     opening_proposals: dict[int, bool] = Field(default_factory=dict, max_length=24)
+    room_labels: list[RoomLabel] = Field(default_factory=list, max_length=100,
+                                         exclude_if=lambda value: not value)

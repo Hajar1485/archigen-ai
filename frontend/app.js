@@ -87,7 +87,9 @@ function setPlan(plan) {
   $("plan-json").value = JSON.stringify(plan, null, 2);
   renderPlan(plan);
   const area = plan.rooms.reduce((s, r) => s + r.w * r.h, 0);
-  $("plan-info").textContent = `${plan.rooms.length} pièces, ${plan.walls.length} murs, ${plan.openings.length} ouvertures — ${area.toFixed(1)} m² au total`;
+  const count = plan.import_metadata?.spaces?.length;
+  const summary = count ? `${count} espaces` : `${plan.rooms.length} pièces`;
+  $("plan-info").textContent = `${summary}, ${plan.walls.length} murs, ${plan.openings.length} ouvertures — ${area.toFixed(1)} m² au total`;
   document.dispatchEvent(new CustomEvent("plan-changed", { detail: plan })); // point d'accroche pour la 3D (Personne 2)
 }
 
@@ -105,6 +107,7 @@ function roomLabel(svg, r) {
   size = Math.max(size, 0.2);
   const x = r.x + r.w / 2, y = -(r.y + r.h / 2) - ((lines.length - 1) * size * 1.1) / 2;
   const text = document.createElementNS(SVGNS, "text");
+  text.setAttribute("aria-label", name);
   text.setAttribute("font-size", size);
   text.setAttribute("text-anchor", "middle");
   lines.forEach((line, i) => {
@@ -130,9 +133,19 @@ function renderPlan(plan) {
     if (text !== undefined) n.textContent = text;
     svg.append(n);
   };
+  const spaces = plan.import_metadata?.spaces ?? [];
   for (const r of plan.rooms) {
-    add("rect", { x: r.x, y: -(r.y + r.h), width: r.w, height: r.h, fill: "#e9f0fb", stroke: "#8aa0c4", "stroke-width": 0.05 });
-    roomLabel(svg, r);
+    add("rect", { x: r.x, y: -(r.y + r.h), width: r.w, height: r.h, fill: "#e9f0fb",
+      stroke: spaces.length ? "none" : "#8aa0c4", "stroke-width": 0.05 });
+    if (!spaces.length) roomLabel(svg, r);
+  }
+  if (spaces.length) {
+    const rooms = new Map(plan.rooms.map(r => [r.id, r]));
+    for (const [i, space] of spaces.entries()) {
+      const room = space.room_ids.map(id => rooms.get(id)).filter(Boolean)
+        .reduce((largest, r) => !largest || r.w * r.h > largest.w * largest.h ? r : largest, null);
+      if (room) roomLabel(svg, { ...room, name: space.name || `Espace ${i + 1}` });
+    }
   }
   const walls = Object.fromEntries(plan.walls.map((w) => [w.id, w]));
   for (const w of plan.walls)

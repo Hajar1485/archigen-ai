@@ -2,9 +2,10 @@
 from itertools import pairwise
 from statistics import median
 
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Point, box
 from shapely.ops import polygonize, unary_union
 
+from common.schema import FloorSpace
 from .analysis import Diagnostic
 from .topology import (RoomFit, Topology, contact_axes, face_contact, get_axis, join_axes,
                        opening_candidates, opening_diagnostics, opening_span, place_openings, polygon)
@@ -104,6 +105,7 @@ def from_bands(analysis):
         strips.append(LineString(ends).buffer(w.thickness/2, cap_style=2))
     solid = unary_union(strips)
     floor = shell.difference(solid)
+    physical_spaces = sorted(_pieces(floor), key=lambda part: (part.bounds[1], part.bounds[0]))
     ranks = [opening_candidates(shape, walls) for _, _, shape in openings]
     spans = [ranked[0][1:] for ranked in ranks if len(ranked) == 1]
     rooms = []
@@ -127,6 +129,15 @@ def from_bands(analysis):
         w.rooms = [r.id for r in rooms if contact_axes(w, r)]
     bays, pending = place_openings(openings, walls, rooms, ranks)
     issues.extend(opening_diagnostics(analysis, walls, bays, pending))
+    spaces = []
+    centres = {room.id: box(*room.bounds).centroid for room in rooms}
+    for region in physical_spaces:
+        members = [room_id for room_id, point in centres.items() if region.contains(point)]
+        if not members:
+            continue
+        labels = [label.text for label in analysis.room_labels if region.contains(Point(label.point))]
+        spaces.append(FloorSpace(id=f"space-{len(spaces)+1}", name=" / ".join(dict.fromkeys(labels))[:120],
+                                 room_ids=members))
     issues.append(Diagnostic(code="floor_zones", severity="warning",
         message="Comparez chaque baie au dessin. Les espaces ouverts sont découpés en zones rectangulaires sans ajouter de cloisons."))
-    return Topology(walls, rooms, bays, issues, pending)
+    return Topology(walls, rooms, bays, issues, pending, spaces=spaces)

@@ -96,13 +96,22 @@ def _symbol(mask, expanded, wall, lo, hi):
                 edge = start + stroke.mean()
                 radius = np.linspace(span-t, span+.45*t, 12)[:, None]
                 xs = np.rint(edge + direction*radius*cosine).astype(int)
-                ys = np.rint(y + sign*(radius*sine + np.linspace(-.75, 1, 9)[:, None, None]*t)).astype(int)
-                if xs.min() < 0 or xs.max() >= ink.shape[1] or ys.min() < 0 or ys.max() >= ink.shape[0]:
-                    continue
-                hits = expanded[ys, xs]
-                distributed = hits.reshape(*hits.shape[:2], 3, -1).mean(axis=-1).min(axis=-1)
-                if ((hits.mean(axis=-1) >= .43) & (distributed >= .20)).any():
-                    return "door"
+                # Check the leaf starts at this same pivot. A nearby straight
+                # stroke and a swing around a different corner are insufficient.
+                for offset in np.linspace(-.75, 1, 9)*t:
+                    pivot = y+sign*offset
+                    root = np.rint(pivot + sign*np.linspace(.20*t, .16*span, 12)).astype(int)
+                    tip = np.rint(edge + direction*radius[:, 0]).astype(int)
+                    ys = np.rint(pivot + sign*radius*sine).astype(int)
+                    valid = ((xs >= 0) & (xs < ink.shape[1]) & (ys >= 0) & (ys < ink.shape[0])).all(axis=-1)
+                    valid &= abs(tip-(hi if direction > 0 else lo)) <= .85*t
+                    if (not valid.any() or root.min() < 0 or root.max() >= ink.shape[0]
+                            or expanded[root, round(edge)].mean() < .55):
+                        continue
+                    hits = expanded[ys[valid], xs[valid]]
+                    distributed = hits.reshape(len(hits), 3, -1).mean(axis=-1).min(axis=-1)
+                    if ((hits.mean(axis=-1) >= .43) & (distributed >= .20)).any():
+                        return "door"
     return None
 
 

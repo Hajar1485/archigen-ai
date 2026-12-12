@@ -9,6 +9,7 @@ from statistics import median
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polygonize, unary_union
 
+from common.schema import FloorSpace
 from .analysis import Detection, Diagnostic, ImageAnalysis
 
 
@@ -59,6 +60,7 @@ class Topology:
     room_fragments: dict[int, list[tuple[float, float, float, float]]] = field(default_factory=dict)
     accepted_openings: set[int] = field(default_factory=set)
     room_splits: dict[int, list[tuple[float, float, float, float]]] = field(default_factory=dict)
+    spaces: list[FloorSpace] = field(default_factory=list)
 
     def pixel_preview(self):
         """Geometry in the EXIF-oriented input raster, including partial fits."""

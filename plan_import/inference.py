@@ -308,12 +308,13 @@ def extract_drawing(image, mode="auto"):
         if mode == "auto":
             return analyze(image)
         raise
-    if mode == "bands":
-        return bands
     fitted = from_bands(bands)
-    if (not any(d.severity == "error" for d in fitted.diagnostics)
-            and any(b.kind == "window" for b in fitted.bays)):
-        return bands
+    if mode == "bands" or (not any(d.severity == "error" for d in fitted.diagnostics)
+                           and any(b.kind == "window" for b in fitted.bays)):
+        from .room_labels import read_labels
+
+        labels = read_labels(image) if fitted.spaces else []
+        return bands.model_copy(update={"room_labels": labels})
     try:
         prediction = analyze(image)
     except (RuntimeError, ImportError, OSError, UnsupportedResolution, subprocess.CalledProcessError) as exc:
