@@ -1,0 +1,184 @@
+{
+  "source": "synthetic",
+  "dataset": {
+    "rows_in": 400,
+    "duplicates": 0,
+    "missing_values": 0,
+    "rows_out": 400
+  },
+  "domain": {
+    "Relative_Compactness": {
+      "min": 0.6994,
+      "max": 0.9302
+    },
+    "Surface_Area": {
+      "min": 167.56,
+      "max": 597.02
+    },
+    "Wall_Area": {
+      "min": 70.9,
+      "max": 184.19
+    },
+    "Roof_Area": {
+      "min": 46.18,
+      "max": 206.92
+    },
+    "Overall_Height": {
+      "min": 2.5,
+      "max": 3.2
+    },
+    "Orientation": {
+      "min": 2.0,
+      "max": 5.0
+    },
+    "Glazing_Area": {
+      "min": 0.02,
+      "max": 0.306
+    },
+    "Glazing_Area_Distribution": {
+      "min": 2.0,
+      "max": 5.0
+    }
+  },
+  "targets": {
+    "Heating_Load": {
+      "candidates": {
+        "ridge": {
+          "cv_by_shape": {
+            "mae": 1.4745828938434449,
+            "rmse": 1.8885039940365966,
+            "r2": 0.869665410871179
+          },
+          "test_unseen_shapes": {
+            "mae": 1.8618315679928965,
+            "rmse": 2.201489331620874,
+            "r2": 0.6248295855168073
+          },
+          "test_random_split": {
+            "mae": 1.4165489621443799,
+            "rmse": 1.8110489151068654,
+            "r2": 0.8729846627403589
+          }
+        },
+        "random_forest": {
+          "cv_by_shape": {
+            "mae": 1.577876126825584,
+            "rmse": 2.0075768976563966,
+            "r2": 0.8527116996549822
+          },
+          "test_unseen_shapes": {
+            "mae": 2.2737991871669454,
+            "rmse": 2.848947212532439,
+            "r2": 0.3717041120084591
+          },
+          "test_random_split": {
+            "mae": 1.5836075410601138,
+            "rmse": 1.9925407415703467,
+            "r2": 0.846251734427449
+          }
+        },
+        "gradient_boosting": {
+          "cv_by_shape": {
+            "mae": 1.2073169431841364,
+            "rmse": 1.5584906378958576,
+            "r2": 0.9112369396405945
+          },
+          "test_unseen_shapes": {
+            "mae": 1.6283234602068595,
+            "rmse": 2.046122476757284,
+            "r2": 0.6759151982047946
+          },
+          "test_random_split": {
+            "mae": 1.2433465310722909,
+            "rmse": 1.554200124200947,
+            "r2": 0.9064573468840025
+          }
+        }
+      },
+      "selected": "gradient_boosting",
+      "feature_importances": {
+        "Relative_Compactness": 0.5738800557473789,
+        "Surface_Area": 0.006883299650129008,
+        "Wall_Area": 0.003503904591843528,
+        "Roof_Area": 0.015157387708571692,
+        "Overall_Height": 0.1104445916562333,
+        "Orientation": 0.0023902776129222404,
+        "Glazing_Area": 0.24170607006366016,
+        "Glazing_Area_Distribution": 0.04603441296926133
+      }
+    },
+    "Cooling_Load": {
+      "candidates": {
+        "ridge": {
+          "cv_by_shape": {
+            "mae": 3.601652456003717,
+            "rmse": 4.842603189171064,
+            "r2": 0.8983917653981581
+          },
+          "test_unseen_shapes": {
+            "mae": 2.7448528048372083,
+            "rmse": 3.239274889725941,
+            "r2": 0.8574484637167952
+          },
+          "test_random_split": {
+            "mae": 3.7991707408484228,
+            "rmse": 5.073308541234286,
+            "r2": 0.8880137730219393
+          }
+        },
+        "random_forest": {
+          "cv_by_shape": {
+            "mae": 3.1387625363103084,
+            "rmse": 4.751349748058169,
+            "r2": 0.9021850722237806
+          },
+          "test_unseen_shapes": {
+            "mae": 2.218277423168788,
+            "rmse": 2.897451639469236,
+            "r2": 0.8859464821349126
+          },
+          "test_random_split": {
+            "mae": 3.5056862597028533,
+            "rmse": 5.2125378379579965,
+            "r2": 0.8817828451341841
+          }
+        },
+        "gradient_boosting": {
+          "cv_by_shape": {
+            "mae": 2.957848569075625,
+            "rmse": 4.261444035872962,
+            "r2": 0.9213163102869345
+          },
+          "test_unseen_shapes": {
+            "mae": 2.4317188825220764,
+            "rmse": 3.1737506906161412,
+            "r2": 0.8631572132191523
+          },
+          "test_random_split": {
+            "mae": 3.3834790065670437,
+            "rmse": 4.889542223482908,
+            "r2": 0.8959796134072741
+          }
+        }
+      },
+      "selected": "gradient_boosting",
+      "feature_importances": {
+        "Relative_Compactness": 0.005177970680070663,
+        "Surface_Area": 0.0066255926754212845,
+        "Wall_Area": 0.01222852781386432,
+        "Roof_Area": 0.0033534564357384166,
+        "Overall_Height": 0.000282940666254165,
+        "Orientation": 0.00045973786790944727,
+        "Glazing_Area": 0.9249065975753097,
+        "Glazing_Area_Distribution": 0.04696517628543211
+      }
+    }
+  },
+  "split": {
+    "train_rows": 280,
+    "test_rows": 120,
+    "test_shapes": 120
+  },
+  "train_seconds": 21.13,
+  "note": "Maisons de plain-pied générées par le solveur d'ArchiGen ; charges calculées par un bilan thermique mensuel simplifié (ISO 13790, climat de type Kénitra, construction non isolée supposée), pas par des mesures. Un R² élevé indique que le modèle reproduit ce calcul, pas qu'il est exact : estimation indicative, non certifiée."
+}

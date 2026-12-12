@@ -538,7 +538,8 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     const file = input.files[0];
     if (!file) return showError("Choisissez d'abord une image de plan.");
     if (drawing) { status.textContent = "Terminez ou annulez le tracé en cours."; return; }
-    if (!previewOnly && (points.length && points.length !== 2 || points.length === 2 && !(distance.valueAsNumber > 0))) {
+    if (!previewOnly && ((points.length || distance.value)
+                         && (points.length !== 2 || !(distance.valueAsNumber > 0)))) {
       status.textContent = "Indiquez les deux points et une distance positive en mètres.";
       return;
     }
@@ -546,8 +547,8 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     form.append("image", file);
     form.append("mode", mode.value);
     if (edits.length) form.append("corrections", JSON.stringify({evidence_key:review.evidence_key, edits}));
-    if (!previewOnly && distance.value) form.append("known_dimension_m", distance.value);
     if (!previewOnly && points.length === 2) {
+      form.append("known_dimension_m", distance.value);
       for (const [index, key] of ["x1", "y1", "x2", "y2"].entries())
         form.append(key, points.flat()[index]);
     }

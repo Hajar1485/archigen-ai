@@ -7,6 +7,12 @@ from .worker import worker
 def import_plan(image: bytes, known_dimension_m: float | None,
                 *, points: tuple[Point, Point] | None = None, include_analysis: bool = False,
                 corrections=None, mode="auto") -> dict:
+    # Preserve the original API for callers that only send the building width.
+    if mode == "auto" and points is None and known_dimension_m is not None and corrections is None:
+        from .legacy import import_plan as import_by_width
+
+        return import_by_width(image, known_dimension_m)
+
     from hashlib import sha256
     from .conversion import Preview, convert
     from .corrections import (MAX_EDITS, CorrectionError, apply_edits, delivery_state,

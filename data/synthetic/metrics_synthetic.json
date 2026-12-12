@@ -1,0 +1,136 @@
+{
+  "houses": 400,
+  "share_inside_uci_domain": 0.0,
+  "synthetic_ranges": {
+    "Relative_Compactness": [
+      0.7,
+      0.93
+    ],
+    "Surface_Area": [
+      167.56,
+      597.02
+    ],
+    "Wall_Area": [
+      70.9,
+      184.19
+    ],
+    "Roof_Area": [
+      46.18,
+      206.92
+    ],
+    "Overall_Height": [
+      2.5,
+      3.2
+    ],
+    "Orientation": [
+      2.0,
+      5.0
+    ],
+    "Glazing_Area": [
+      0.02,
+      0.31
+    ],
+    "Glazing_Area_Distribution": [
+      2.0,
+      5.0
+    ]
+  },
+  "synthetic_targets": {
+    "Heating_Load": {
+      "mean": 36.9,
+      "min": 26.5,
+      "max": 57.9
+    },
+    "Cooling_Load": {
+      "mean": 29.9,
+      "min": 8.4,
+      "max": 86.3
+    }
+  },
+  "uci_model_on_synthetic": {
+    "Heating_Load": {
+      "mae": 16.02,
+      "r2": -9.596,
+      "spearman": 0.074
+    },
+    "Cooling_Load": {
+      "mae": 11.71,
+      "r2": 0.033,
+      "spearman": 0.498
+    }
+  },
+  "trained_on_synthetic_cv5": {
+    "Heating_Load": {
+      "ridge": {
+        "mae": 1.47,
+        "r2": 0.87,
+        "spearman": 0.922
+      },
+      "random_forest": {
+        "mae": 1.58,
+        "r2": 0.853,
+        "spearman": 0.92
+      },
+      "gradient_boosting": {
+        "mae": 1.21,
+        "r2": 0.911,
+        "spearman": 0.95
+      }
+    },
+    "Cooling_Load": {
+      "ridge": {
+        "mae": 3.6,
+        "r2": 0.898,
+        "spearman": 0.972
+      },
+      "random_forest": {
+        "mae": 3.14,
+        "r2": 0.902,
+        "spearman": 0.972
+      },
+      "gradient_boosting": {
+        "mae": 2.96,
+        "r2": 0.921,
+        "spearman": 0.974
+      }
+    }
+  },
+  "extrapolation_big_houses": {
+    "train_roof_max": 143.5,
+    "test_rows": 120,
+    "Heating_Load": {
+      "ridge": {
+        "mae": 1.86,
+        "r2": 0.625,
+        "spearman": 0.87
+      },
+      "random_forest": {
+        "mae": 2.27,
+        "r2": 0.372,
+        "spearman": 0.837
+      },
+      "gradient_boosting": {
+        "mae": 1.63,
+        "r2": 0.676,
+        "spearman": 0.906
+      }
+    },
+    "Cooling_Load": {
+      "ridge": {
+        "mae": 2.74,
+        "r2": 0.857,
+        "spearman": 0.959
+      },
+      "random_forest": {
+        "mae": 2.22,
+        "r2": 0.886,
+        "spearman": 0.955
+      },
+      "gradient_boosting": {
+        "mae": 2.43,
+        "r2": 0.863,
+        "spearman": 0.939
+      }
+    }
+  }
+}

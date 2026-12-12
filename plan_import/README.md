@@ -22,6 +22,12 @@ puis placez les portes et fenêtres. Les pièces sont calculées à partir des m
 Les zones de sol rectangulaires peuvent découper un espace continu sans
 ajouter une cloison.
 
+Les clients historiques qui envoient uniquement `known_dimension_m` en
+mode automatique utilisent l’importeur `plan_import.legacy`. Celui-ci
+interprète la valeur comme la largeur extérieure du bâtiment et vise des
+dessins simplifiés. Les clients utilisant les deux points de cote suivent
+le même parcours que l’éditeur.
+
 Le plan affiche un seul libellé et compte une seule fois chaque espace
 physique. Sur Windows, la reconnaissance locale des textes lit les noms
 imprimés sur le dessin lorsque la langue est disponible. Elle utilise

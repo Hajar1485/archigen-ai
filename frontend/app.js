@@ -173,6 +173,19 @@ $("btn-validate").onclick = (e) => guarded(e.target, async () => {
   const result = await postJSON("/api/plan/validate?normalized=true", plan);
   setPlan(result.plan);
 });
+$("plan-file").addEventListener("change", (e) => guarded(null, async () => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 5 * 1024 * 1024) throw new Error("Fichier trop volumineux (5 Mo maximum).");
+    $("plan-json").value = await file.text();
+    const result = await postJSON("/api/plan/validate?normalized=true", readPlanField());
+    setPlan(result.plan);
+    showWarnings(result.warnings);
+  } finally {
+    e.target.value = ""; // permet de recharger le même fichier après correction
+  }
+}));
 // Message et chronomètre pendant un calcul long ; renvoie la fonction qui les retire.
 function showWait(button, box, timer) {
   const label = button.textContent, started = Date.now();
@@ -197,6 +210,19 @@ $("btn-generate").onclick = (e) => guarded(e.target, async () => {
 connectPlanImport({ api, setPlan, getPlan: () => currentPlan, showWarnings, showError });
 
 // ---------- thermique ----------
+// Source du modèle (« synthetic » : maisons de plain-pied ; « uci » : dataset UCI), partagée par les 3 onglets.
+let thermalSource = "synthetic";
+const sourceQuery = () => "?source=" + encodeURIComponent(thermalSource);
+document.querySelectorAll(".thermal-source").forEach((sel) => {
+  sel.value = thermalSource;
+  sel.addEventListener("change", () => {
+    thermalSource = sel.value;
+    document.querySelectorAll(".thermal-source").forEach((o) => { o.value = thermalSource; });
+    $("thermal-result").replaceChildren();
+    $("manual-result").replaceChildren();
+    if (!$("tab-quality").hidden) loadMetrics();
+  });
+});
 const UNITS = { Relative_Compactness: "", Surface_Area: "m²", Wall_Area: "m²", Roof_Area: "m²", Overall_Height: "m", Glazing_Area: "ratio vitrage/sol" };
 
 function renderThermal(target, r) {
@@ -208,6 +234,7 @@ function renderThermal(target, r) {
     res.append(m);
   }
   wrap.append(res);
+  if (r.source_label) wrap.append(el("p", { class: "muted" }, "Modèle : " + r.source_label));
   if (r.warnings?.length) {
     const ul = el("ul", { class: "warnings" });
     r.warnings.forEach((w) => ul.append(el("li", {}, w)));
@@ -225,7 +252,7 @@ function renderThermal(target, r) {
 
 $("btn-thermal-plan").onclick = (e) => guarded(e.target, async () => {
   if (!currentPlan) throw new Error("Chargez ou générez d'abord un plan (onglet 1).");
-  renderThermal("thermal-result", await postJSON("/api/thermal/predict-plan", currentPlan));
+  renderThermal("thermal-result", await postJSON("/api/thermal/predict-plan" + sourceQuery(), currentPlan));
 });
 
 const DEFAULTS = { Relative_Compactness: 0.76, Surface_Area: 661.5, Wall_Area: 416.5, Roof_Area: 122.5, Overall_Height: 7, Orientation: 3, Glazing_Area: 0.25, Glazing_Area_Distribution: 1 };
@@ -245,19 +272,22 @@ $("btn-manual").onclick = (e) => guarded(e.target, async () => {
     if (v === "") throw new Error(`Champ vide : ${k}`);
     data[k] = Number(v);
   }
-  renderThermal("manual-result", await postJSON("/api/thermal/predict", data));
+  renderThermal("manual-result", await postJSON("/api/thermal/predict" + sourceQuery(), data));
 });
 
 // ---------- qualité du modèle ----------
 async function loadMetrics() {
   await guarded(null, async () => {
-    const m = await api("/api/thermal/metrics");
+    const m = await api("/api/thermal/metrics" + sourceQuery());
     const box = el("div");
-    box.append(el("p", { class: "muted" }, `${m.dataset.rows_out} lignes utilisées, ${m.dataset.duplicates} doublons. Test : ${m.split.test_shapes} formes jamais vues (${m.split.test_rows} lignes).`));
+    const synthetic = m.source === "synthetic";
+    box.append(el("p", { class: "muted" }, synthetic
+      ? `${m.dataset.rows_out} maisons synthétiques. Test d'extrapolation : les ${m.split.test_rows} plus grandes maisons sont écartées de l'entraînement.`
+      : `${m.dataset.rows_out} lignes utilisées, ${m.dataset.duplicates} doublons. Test : ${m.split.test_shapes} formes jamais vues (${m.split.test_rows} lignes).`));
     for (const [target, d] of Object.entries(m.targets)) {
       box.append(el("h2", {}, `${target} — modèle retenu : ${d.selected}`));
       const t = el("table");
-      const head = el("tr"); ["Modèle", "MAE (CV par forme)", "R² (CV par forme)", "MAE (formes inconnues)", "MAE (split aléatoire)", "R² (split aléatoire)"].forEach((h) => head.append(el("th", {}, h)));
+      const head = el("tr"); ["Modèle", synthetic ? "MAE (CV par maison)" : "MAE (CV par forme)", synthetic ? "R² (CV par maison)" : "R² (CV par forme)", synthetic ? "MAE (grandes maisons)" : "MAE (formes inconnues)", "MAE (split aléatoire)", "R² (split aléatoire)"].forEach((h) => head.append(el("th", {}, h)));
       t.append(head);
       for (const [name, r] of Object.entries(d.candidates)) {
         const tr = el("tr", name === d.selected ? { class: "sel" } : {});
