@@ -1,0 +1,25 @@
+{
+  "split": "val",
+  "samples": [
+    "high_quality_architectural/1611",
+    "high_quality_architectural/1241",
+    "high_quality_architectural/6320",
+    "high_quality_architectural/2039",
+    "high_quality_architectural/1846",
+    "high_quality_architectural/5640",
+    "high_quality_architectural/8344",
+    "high_quality_architectural/2148",
+    "high_quality_architectural/1066",
+    "high_quality_architectural/7799",
+    "high_quality_architectural/8545",
+    "high_quality_architectural/8299",
+    "high_quality/13812",
+    "high_quality/14017",
+    "high_quality/14026",
+    "colorful/14599",
+    "colorful/14887",
+    "colorful/14927",
+    "high_quality/1797",
+    "high_quality/8079"
+  ]
+}

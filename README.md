@@ -16,7 +16,7 @@ Image → segmentation → vectorisation → topologie → calibration métrique
 | | Modules | Dossier | État |
 |---|---|---|---|
 | Personne 1 | NLP + génération de plans 2D (LLM, OR-Tools, Shapely) | `planner/` | à intégrer |
-| Personne 2 | Import de plan (CubiCasa5K) + reconstruction 3D (Three.js) | `plan_import/`, `frontend/viewer/` | Vue 3D implémentée et testée localement. Import d'image : première version classique (traits sombres, pièces rectangulaires) ; segmentation CubiCasa5K à développer. |
+| Personne 2 | Import de plan (OpenCV, repli CubiCasa5K) + reconstruction 3D (Three.js) | `plan_import/`, `frontend/viewer/` | Import classique avec calibration sur deux points, corrections et vue 3D vérifiés localement. |
 | Personne 3 | Thermique (UCI) + application web + API + intégration | `thermal/`, `api/`, `frontend/`, `common/`, `tests/` | fonctionnel |
 
 ## Structure du dépôt
@@ -68,6 +68,10 @@ python -m uvicorn api.main:app --reload
 ```
 
 Ouvrir `http://127.0.0.1:8000/` pour l’interface et `/docs` pour l’API. L’installation applicative seule utilise `requirements.txt`. Pour une expérimentation explicite, `python -m thermal.train` réécrit les artefacts locaux dans `models/`. La suite pytest entraîne dans un répertoire temporaire.
+
+Pour activer **Importer un plan**, installez l’environnement Python séparé
+`.venv-cv` en suivant le [guide de l’import](plan_import/README.md#environnement-cpu-local).
+Ce guide couvre OpenCV, le repli facultatif CubiCasa5K et le démarrage du serveur.
 
 ## Contrat V1 intégré
 

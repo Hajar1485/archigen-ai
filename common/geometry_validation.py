@@ -106,10 +106,47 @@ def _check_openings(plan: Plan, rooms: dict[str, Room], completed: bool, report:
                 report.errors.append(f"{a.id}, {b.id}: baies superposées sur {wall_id}")
 
 
+def _open_seam(a: Room, b: Room, walls: list[Wall]) -> bool:
+    """A floor seam is traversable if a positive-length interval is free of wall material."""
+    for vertical in (True, False):
+        near, far = ((a.x, a.x+a.w), (b.x, b.x+b.w)) if vertical else ((a.y, a.y+a.h), (b.y, b.y+b.h))
+        if abs(near[1]-far[0]) > TOLERANCE and abs(far[1]-near[0]) > TOLERANCE:
+            continue
+        seam = max(near[0], far[0])
+        lo, hi = ((max(a.y,b.y), min(a.y+a.h,b.y+b.h)) if vertical
+                  else (max(a.x,b.x), min(a.x+a.w,b.x+b.w)))
+        if hi-lo <= TOLERANCE:
+            continue
+        blocked = []
+        for w in walls:
+            x, xx = sorted((w.x1, w.x2))
+            y, yy = sorted((w.y1, w.y2))
+            if xx-x <= TOLERANCE:
+                x, xx = x-w.thickness/2, xx+w.thickness/2
+            if yy-y <= TOLERANCE:
+                y, yy = y-w.thickness/2, yy+w.thickness/2
+            start, stop, left, right = (y, yy, x, xx) if vertical else (x, xx, y, yy)
+            if left-TOLERANCE <= seam <= right+TOLERANCE and stop > lo and start < hi:
+                blocked.append((max(lo, start), min(hi, stop)))
+        for start, stop in sorted(blocked):
+            if start-lo > TOLERANCE:
+                return True
+            lo = max(lo, stop)
+        if hi-lo > TOLERANCE:
+            return True
+    return False
+
+
 def _check_access(plan: Plan, report: ValidationReport) -> None:
     graph: dict[str, set[str]] = defaultdict(set)
     entrances: set[str] = set()
     facades = {w.id for w in plan.walls if w.exterior}
+    spaces = plan.import_metadata.spaces if plan.import_metadata else []
+    if spaces:
+        for a, b in combinations(plan.rooms, 2):
+            if _open_seam(a, b, plan.walls):
+                graph[a.id].add(b.id)
+                graph[b.id].add(a.id)
     for op in plan.openings:
         refs = op.connected_room_ids
         if op.kind == "window":
@@ -128,6 +165,10 @@ def _check_access(plan: Plan, report: ValidationReport) -> None:
             queue.append(neighbor)
     missing = sorted({r.id for r in plan.rooms} - reached)
     if missing:
+        if spaces:
+            missing_ids = set(missing)
+            missing = [f"{space.name} ({space.id})" if space.name else space.id
+                       for space in spaces if any(ref in missing_ids for ref in space.room_ids)]
         report.warnings.append("Accès depuis l'extérieur à vérifier : " + ", ".join(missing))
 
 

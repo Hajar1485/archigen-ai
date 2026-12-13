@@ -56,6 +56,12 @@ class Opening(ContractModel):
     connected_room_ids: list[Identifier] = Field(default_factory=list, max_length=2)
 
 
+class FloorSpace(ContractModel):
+    id: Identifier
+    name: str = Field(default="", max_length=120)
+    room_ids: list[Identifier] = Field(min_length=1)
+
+
 class ImportMetadata(ContractModel):
     image_width_px: int = Field(gt=0)
     image_height_px: int = Field(gt=0)
@@ -63,6 +69,8 @@ class ImportMetadata(ContractModel):
     meters_per_pixel: float | None = Field(default=None, gt=0)
     scale_provenance: Identifier | None = None
     extraction_confidence: float | None = Field(default=None, ge=0, le=1)
+    spaces: list[FloorSpace] = Field(default_factory=list, exclude_if=lambda value: not value,
+                                    description="Espaces physiques et leurs zones de sol rectangulaires.")
 
     @model_validator(mode="after")
     def _check_scale(self):
@@ -153,6 +161,13 @@ class Plan(ContractModel):
         if self.source == "imported":
             if self.import_metadata is None or self.import_metadata.scale_status != "calibrated":
                 raise ValueError("Un Plan importé exige une échelle calibrée avant la conversion en mètres")
+            spaces = self.import_metadata.spaces
+            if spaces:
+                members = [ref for space in spaces for ref in space.room_ids]
+                if (len({space.id for space in spaces}) != len(spaces)
+                        or len(set(members)) != len(members)
+                        or set(members) != {room.id for room in self.rooms}):
+                    raise ValueError("Chaque zone de sol doit appartenir à un seul espace identifié.")
         elif self.import_metadata is not None:
             raise ValueError("Les métadonnées d'image exigent source='imported'")
         return self

@@ -6,17 +6,21 @@ import logging
 import mimetypes
 import time
 from pathlib import Path
-
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from common.geometry_validation import validate_geometry
 from common.schema import Plan
+from plan_import import import_plan as import_cubicasa
+from plan_import.corrections import MAX_EDITS, CorrectionError, Corrections
+from plan_import.preprocess import MAX_BYTES as MAX_IMAGE_BYTES
+from plan_import.worker import WorkerError
 from thermal import predict as thermal
 from thermal.data import FEATURES
 from thermal.features import features_from_plan
@@ -27,7 +31,7 @@ from . import modules
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_PLAN = ROOT / "data" / "example_plan.json"
-MAX_IMAGE_BYTES = 15 * 1024 * 1024
+
 log = logging.getLogger("archigen")
 
 # Sous Windows, le registre peut déclarer .js en text/plain : le navigateur refuse alors les modules ES.
@@ -156,15 +160,16 @@ def plan_validate(plan: Plan, completed: bool = False, normalized: bool = False)
     return result
 
 
-def module_result(fn, source: str, *args):
+def module_result(fn, source: str, *args, **kwargs):
     started = time.perf_counter()
     try:
-        payload = fn(*args)
+        payload = fn(*args, **kwargs)
         if not isinstance(payload, dict):
             return error(502, "invalid_module_output", "Le module doit renvoyer un dictionnaire de plan.")
         if payload.get("source", source) != source:
             return error(502, "invalid_module_output", f"La sortie du module exige source={source}.")
-        document = {key: value for key, value in payload.items() if key != "warnings"}
+        sidecars = {"warnings", "analysis", "review"} if kwargs.get("include_analysis") else {"warnings"}
+        document = {key: value for key, value in payload.items() if key not in sidecars}
         plan = Plan.model_validate({**document, "source": source})
     except ValidationError as exc:
         return error(502, "invalid_module_output", "Le module a renvoyé un plan non conforme.",
@@ -177,6 +182,10 @@ def module_result(fn, source: str, *args):
     warnings = payload.get("warnings")
     if isinstance(warnings, list) and warnings:
         result["warnings"] = [str(w) for w in warnings][:20]
+    if kwargs.get("include_analysis") and "analysis" in payload:
+        result["analysis"] = payload["analysis"]
+        if "review" in payload:
+            result["review"] = payload["review"]
     return result
 
 
@@ -192,15 +201,54 @@ def plan_generate(req: GenerateRequest):
 
 
 @app.post("/api/plan/import")
-async def plan_import(image: UploadFile = File(...), known_dimension_m: float | None = Form(None, gt=0, allow_inf_nan=False)):
+async def plan_import(
+    image: UploadFile = File(...),
+    known_dimension_m: float | None = Form(None, gt=0, allow_inf_nan=False),
+    x1: float | None = Form(None, ge=0, allow_inf_nan=False),
+    y1: float | None = Form(None, ge=0, allow_inf_nan=False),
+    x2: float | None = Form(None, ge=0, allow_inf_nan=False),
+    y2: float | None = Form(None, ge=0, allow_inf_nan=False),
+    corrections: str | None = Form(None, max_length=MAX_EDITS * 256),
+    mode: Literal["auto", "bands", "cnn", "trace"] = Form("auto"),
+):
     """Image de plan -> JSON commun (module Personne 2)."""
     if image.content_type not in {"image/png", "image/jpeg"}:
         raise HTTPException(415, "Format non supporté : PNG ou JPEG attendu.")
-    data = await image.read()
+    data = await image.read(MAX_IMAGE_BYTES + 1)
     if not data or len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "Image vide ou supérieure à 15 Mo.")
     fn = modules.load("plan_import")
-    return module_result(fn, "imported", data, known_dimension_m)
+    coordinates = (x1, y1, x2, y2)
+    if any(p is not None for p in coordinates) and (
+        any(p is None for p in coordinates) or known_dimension_m is None
+    ):
+        return error(422, "incomplete_calibration", "Indiquez les deux points et la distance en mètres.")
+    points = ((x1, y1), (x2, y2)) if x1 is not None else None
+    if fn is not import_cubicasa:
+        if corrections is not None:
+            return error(422, "unsupported_correction", "Ce producteur ne prend pas en charge les corrections.")
+        if points is not None:
+            return error(422, "unsupported_calibration", "Ce producteur externe accepte uniquement la longueur de référence.")
+        return await run_in_threadpool(module_result, fn, "imported", data, known_dimension_m)
+
+    from plan_import.conversion import Preview
+
+    started = time.perf_counter()
+    try:
+        edits = Corrections.model_validate_json(corrections) if corrections is not None else None
+    except ValidationError:
+        return error(422, "invalid_correction", f"Corrections d’image invalides ({MAX_EDITS} au maximum).")
+    try:
+        return await run_in_threadpool(module_result, fn, "imported", data, known_dimension_m,
+                                       points=points, include_analysis=True, corrections=edits, mode=mode)
+    except Preview as exc:
+        return {"status": exc.status, "analysis": exc.analysis.model_dump(mode="json"), "review": exc.review,
+                "seconds": round(time.perf_counter() - started, 3)}
+    except CorrectionError as exc:
+        return error(422, "invalid_correction", str(exc))
+    except WorkerError as exc:
+        status = 422 if exc.code == "invalid_image" else 503
+        return error(status, exc.code, str(exc))
 
 
 # Doit rester en dernier pour ne pas masquer /api.

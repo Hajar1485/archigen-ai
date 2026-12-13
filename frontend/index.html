@@ -29,6 +29,9 @@
 
 <main>
   <section id="tab-design" class="tab">
+    <p id="img-pending" class="panel" hidden>Import en cours de vérification. La maquette et le plan 2D apparaîtront après validation.
+      <button type="button" class="secondary" id="img-previous">Revoir le plan précédent</button>
+    </p>
     <section id="view3d" class="panel" data-state="empty" aria-labelledby="viewer-title">
       <div class="viewer-heading">
         <h2 id="viewer-title">Maquette 3D</h2>
@@ -87,10 +90,65 @@
         <button id="btn-generate">Générer le plan</button>
         <p id="gen-status" class="muted" role="status" hidden>Génération en cours… <span id="gen-timer" aria-hidden="true"></span></p>
 
-        <label>Ou importer une image de plan <small>(traits sombres sur fond clair, pièces rectangulaires)</small></label>
+        <label for="img-file">Importer un plan (PNG ou JPEG)</label>
         <input type="file" id="img-file" accept="image/png,image/jpeg">
-        <input type="number" id="img-dim" step="0.01" min="0" placeholder="Largeur extérieure du bâtiment (m), obligatoire">
-        <button id="btn-import">Importer l'image</button>
+        <label for="img-mode">Lecture du dessin</label>
+        <select id="img-mode">
+          <option value="auto">Automatique</option>
+          <option value="bands">Suivre les traits du dessin</option>
+          <option value="cnn">Autre détection (CubiCasa)</option>
+          <option value="trace">Tracer sur l’image à partir de zéro</option>
+        </select>
+        <div id="img-stage" class="import-stage" hidden>
+          <img id="img-preview" alt="Aperçu du plan importé">
+          <svg id="img-overlay" tabindex="0" aria-label="Calibration et corrections. Flèches pour déplacer le curseur, Entrée pour placer un point, Échap pour annuler." aria-describedby="img-tool-help"></svg>
+        </div>
+        <p id="img-tool-help" role="status" hidden></p>
+        <label for="img-dim">Distance réelle entre les deux points (m)</label>
+        <input type="number" id="img-dim" step="any" min="0" placeholder="Ex. 3,50">
+        <div class="row import-actions">
+          <button id="btn-import" type="button">Analyser / importer</button>
+          <button id="img-reset" type="button" class="secondary" disabled>Effacer les points</button>
+        </div>
+        <label class="import-toggle"><input id="img-detections" type="checkbox" checked> Superposer les détections</label>
+        <label id="img-fit-control" hidden><input id="img-fit" type="checkbox"> Voir les pièces, murs et baies ajustés en pixels</label>
+        <p id="img-status" class="muted" role="status"></p>
+        <ul id="img-diagnostics" class="warnings" hidden></ul>
+        <button type="button" id="img-open-review" class="secondary" hidden>Corriger les détections</button>
+        <fieldset id="img-review" hidden>
+          <legend id="img-review-title">Corriger les détections sur l’image</legend>
+          <p id="img-guidance" role="status"></p>
+          <button type="button" class="secondary" id="img-pick">Sélectionner sur le plan</button>
+          <label for="img-target">Élément à corriger</label>
+          <select id="img-target"></select>
+          <label id="img-parent-control" hidden>Mur de la baie
+            <select id="img-parent"></select>
+          </label>
+          <label id="img-fragments-control" hidden>
+            <input type="checkbox" id="img-fragments">
+            <span id="img-fragments-label"></span>
+          </label>
+          <div class="row">
+            <button type="button" id="img-draw">Tracer le rectangle</button>
+            <button type="button" class="secondary" id="img-confirm-opening" hidden>Confirmer cette baie</button>
+            <button type="button" class="secondary" id="img-confirm-split" hidden>Confirmer la division</button>
+            <button type="button" id="img-extend" hidden>Ajuster une extrémité</button>
+            <button type="button" id="img-split-x" hidden>Diviser verticalement</button>
+            <button type="button" id="img-split-y" hidden>Diviser horizontalement</button>
+            <button type="button" class="secondary" id="img-remove">Écarter la détection</button>
+            <button type="button" class="secondary" id="img-undo">Annuler la dernière correction</button>
+          </div>
+          <p id="img-edits" class="muted" role="status"></p>
+          <button id="img-check" type="button" class="secondary">Vérifier les corrections en pixels</button>
+        </fieldset>
+        <button type="button" id="img-export" class="secondary" hidden>Télécharger le JSON métrique validé</button>
+        <details id="img-spaces" hidden>
+          <summary>Nommer les espaces</summary>
+          <form id="img-space-form">
+            <div id="img-space-names"></div>
+            <button type="submit">Enregistrer les noms</button>
+          </form>
+        </details>
 
         <label>Ou charger un fichier plan JSON</label>
         <input type="file" id="plan-file" accept="application/json,.json">

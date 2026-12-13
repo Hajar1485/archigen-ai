@@ -1,0 +1,10 @@
+{
+  "high_quality_architectural/435": {"compatible": true, "reason": "One orthogonal dwelling with separate bedroom and bath. The angled glazed feature projects outside its straight living-room wall. The visible square-metre label gives area only."},
+  "high_quality_architectural/1293": {"compatible": true, "reason": "One orthogonal dwelling with a separate bedroom, living room and wet room. The diagonals are dashed drafting marks. The 44.0 m² label gives area only."},
+  "high_quality_architectural/4535": {"compatible": true, "reason": "Single level with straight walls, two bedrooms and a compact wet-room and sauna cluster. No readable linear scale."},
+  "colorful/11750": {"compatible": true, "reason": "Single level with orthogonal walls and an open living, kitchen and circulation zone. Printed dimension endpoints are visible, but the sheet crop gives no verified units."},
+  "colorful/11859": {"compatible": true, "reason": "Single-level orthogonal dwelling with an open kitchen and stepped exterior. No readable linear scale."},
+  "high_quality/3106": {"compatible": true, "reason": "Single orthogonal level with two bedrooms, a sauna, terrace and separately drawn store. No readable linear scale."},
+  "high_quality/3676": {"compatible": true, "reason": "Simple orthogonal dwelling with a living area, bedroom and wet room. Handwritten notes give no linear scale."},
+  "high_quality/20188": {"compatible": true, "reason": "Simple orthogonal dwelling with separate kitchen and bedroom, a compact wet room and a small exterior balcony. No readable linear scale."}
+}

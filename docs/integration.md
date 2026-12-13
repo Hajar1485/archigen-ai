@@ -30,7 +30,7 @@ Le plan historique garde ses cinq rectangles contigus, ses quatre façades et se
 ## Import d'un plan
 
 - **Fichier JSON** : l'onglet 1 charge un fichier plan (champ « charger un fichier plan JSON »), le valide avec `POST /api/plan/validate?normalized=true` puis l'affiche en 2D et en 3D.
-- **Image** : `POST /api/plan/import` (`image` PNG/JPEG, `known_dimension_m` obligatoire = largeur extérieure du bâtiment) appelle `plan_import.import_plan`. Une image illisible, un plan sans mur ou sans pièce fermée, ou une échelle absente donnent `422 invalid_image` (`api.modules.PlanImportError`). Les limites de l'extraction (pièces non rectangulaires, façades prises pour des fenêtres, nord supposé en haut) reviennent dans `warnings`. Détails et images d'essai : `plan_import/README.md`, `data/examples/plan_images/`.
+- **Image**. `POST /api/plan/import` sans cote renvoie un aperçu en pixels. Fournir `x1`, `y1`, `x2`, `y2` et `known_dimension_m` pour obtenir le plan métrique. OpenCV est le moteur principal et CubiCasa5K le repli. L’éditeur utilise ce parcours. En mode automatique, soumettre uniquement `known_dimension_m` conserve l’ancien import, où cette valeur est la largeur extérieure du bâtiment. Les PNG et JPEG illisibles renvoient `422 invalid_image`. Voir [le guide de l’import](../plan_import/README.md).
 
 ## Modèle thermique : sources `uci` et `synthetic`
 
