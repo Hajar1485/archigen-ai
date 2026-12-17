@@ -5,9 +5,16 @@ import { frameBounds } from "./camera.js";
 import { buildRoof } from "./roof.js";
 import { buildEnvironment } from "./environment.js";
 
+const complianceColors = {
+  COMPLIANT: 0x248452, NON_COMPLIANT: 0xce372e, NOT_VERIFIABLE: 0xd38b26, NOT_APPLICABLE: 0x7c8594,
+};
+
 export class PlanScene {
   constructor(host, onRoom, onContextLoss) {
     this.host = host;
+    this.highlights = [];
+    this.overlays = [];
+    this.overlayMaterials = new Map();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     const renderer = this.renderer;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -88,6 +95,7 @@ export class PlanScene {
   }
 
   load(plan, state) {
+    this.clearComplianceHighlights();
     if(this.environment) disposeTree(this.environment.root);
     if(this.roof) disposeTree(this.roof.root);
     if (this.model) disposeTree(this.model.root);
@@ -131,10 +139,12 @@ export class PlanScene {
 
   display(state) {
     if (this.cut !== state.cut) {
+      this.clearComplianceHighlights();
       disposeTree(this.model.root);
       this.model = buildModel(this.plan, state.cut);
       this.scene.add(this.model.root);
       this.cut = state.cut;
+      this.setComplianceHighlights(this.highlights);
     }
     for (const [key,layer] of Object.entries(this.model.layers)) layer.visible = state[key];
     const details=this.model.details;
@@ -152,6 +162,42 @@ export class PlanScene {
     this.renderer.shadowMap.needsUpdate=true;
     for(const group of [this.model.root,this.roof.root,this.environment.root]){
       group.traverse(mesh=>{if(mesh.isMesh) mesh.material.wireframe=state.wire;});
+    }
+    this.invalidate();
+  }
+
+  clearComplianceHighlights() {
+    for (const overlay of this.overlays) overlay.removeFromParent();
+    for (const material of this.overlayMaterials.values()) material.dispose();
+    this.overlays = [];
+    this.overlayMaterials.clear();
+  }
+
+  setComplianceHighlights(highlights) {
+    this.highlights = highlights;
+    this.clearComplianceHighlights();
+    if (!this.model || !highlights.length) {
+      this.invalidate();
+      return;
+    }
+    const lookup = new Map(highlights.map(item => [`${item.kind}:${item.id}`, item.status]));
+    const matches = [];
+    this.model.root.traverse(mesh => {
+      if (!mesh.isMesh) return;
+      const {roomId, wallId, openingId} = mesh.userData;
+      const key = openingId ? `opening:${openingId}` : roomId ? `room:${roomId}` : `wall:${wallId}`;
+      const status = lookup.get(key);
+      if (status && Object.hasOwn(complianceColors, status)) matches.push([mesh, status]);
+    });
+    for (const [mesh, status] of matches) {
+      if (!this.overlayMaterials.has(status)) this.overlayMaterials.set(status, new THREE.MeshBasicMaterial({
+        color:complianceColors[status], transparent:true, opacity:.64, depthWrite:false,
+        polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2, toneMapped:false,
+      }));
+      const overlay = new THREE.Mesh(mesh.geometry, this.overlayMaterials.get(status));
+      overlay.raycast = () => {};
+      mesh.add(overlay);
+      this.overlays.push(overlay);
     }
     this.invalidate();
   }
@@ -175,6 +221,7 @@ export class PlanScene {
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     this.abort.abort();
+    this.clearComplianceHighlights();
     this.controls.dispose();
     if(this.environment) disposeTree(this.environment.root);
     if(this.roof) disposeTree(this.roof.root);

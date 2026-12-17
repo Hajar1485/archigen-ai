@@ -127,9 +127,14 @@ def _repair(data) -> tuple[object, list[str]]:
     return data, notes
 
 
-def extract_with_notes(text: str, retries: int = 1) -> tuple[Requirements, list[str]]:
+def extract_with_notes(text: str, retries: int = 1, *, regulatory: bool = False) -> tuple[Requirements, list[str]]:
     """Texte -> (programme validé, remarques sur ce qui a été corrigé ou ignoré)."""
     messages = [{"role": "user", "content": text}]
+    if regulatory:
+        messages.insert(0, {"role": "user", "content":
+                            "Pour cette extraction, relève aussi ceiling_height (hauteur libre globale en m), "
+                            "min_width et min_depth par pièce si le texte les précise. Utilise wc pour un WC demandé "
+                            "séparément, en plus des types habituels. N'invente aucune cote."})
     last_error = ""
     for _ in range(retries + 1):
         raw = _chat(messages)

@@ -6,7 +6,9 @@ décrits par leur axe. Une façade (0,20 m) est à 0,10 m de la pièce, une cloi
 """
 from __future__ import annotations
 
-from .solver import EXT_WALL, PARTITION, UNIT, Layout
+from math import ceil
+
+from .solver import EXT_WALL, PARTITION, UNIT, Daylight, Layout
 
 X0 = Y0 = 50                      # axes des façades sud et ouest (1,00 m)
 OX = X0 + EXT_WALL // 2           # coin intérieur sud-ouest (1,10 m)
@@ -46,7 +48,8 @@ def _names(layout: Layout) -> dict[str, str]:
     return names
 
 
-def build_plan(layout: Layout) -> dict:
+def build_plan(layout: Layout, *, wall_height: float = WALL_HEIGHT,
+               daylight: dict[str, Daylight] | None = None, hall_passages: set[str] | None = None) -> dict:
     bands, rects = layout.bands, layout.rects
     hall_index = next(i for i, b in enumerate(bands) if b.is_hall)
     names = _names(layout)
@@ -109,7 +112,8 @@ def build_plan(layout: Layout) -> dict:
             x, _, w, _ = absolute(rects[rid])
             dw = 40 if layout.types[rid] == "bathroom" else 45
             dw = min(dw, w - 20)
-            openings.append(_opening(f"door-{rid}", "door", wall_id, x - X0 + (w - dw) // 2,
+            kind = "opening" if hall_passages and rid in hall_passages else "door"
+            openings.append(_opening(f"door-{rid}", kind, wall_id, x - X0 + (w - dw) // 2,
                                      dw, 2.1, 0, [rid, layout.hall_id]))
 
     for a, b in layout.passages:
@@ -123,12 +127,20 @@ def build_plan(layout: Layout) -> dict:
         if band.is_hall:
             continue
         for rid in band.ids:
-            x, _, w, _ = absolute(rects[rid])
+            x, _, w, d = absolute(rects[rid])
             if layout.types[rid] == "bathroom":
                 ww, height, sill = 40, 1.0, 1.2
             else:
                 ww, height, sill = min(75, w - 30), 1.2, 0.9
-            if ww < 30:
+            light = daylight.get(rid) if daylight else None
+            if light:
+                required = light.required_area(w * d)
+                max_width = w - 2 * light.margin
+                h = max(light.side_units, min(round(height / UNIT), light.max_height))
+                h = max(h, ceil(required / max_width))
+                ww = max(light.side_units, min(ww, max_width), ceil(required / h))
+                height, sill = _m(h), light.sill
+            elif ww < 30:
                 continue
             openings.append(_opening(f"window-{rid}", "window", wall_id, x - X0 + (w - ww) // 2,
                                      ww, height, sill, [rid]))
@@ -139,7 +151,7 @@ def build_plan(layout: Layout) -> dict:
         "unit": "m",
         "north_angle_deg": 0,
         "orientation_status": "assumed",
-        "wall_height": WALL_HEIGHT,
+        "wall_height": wall_height,
         "site": {"width": _m(east + 50), "depth": _m(north + 50)},
         "rooms": rooms,
         "walls": walls,

@@ -6,6 +6,7 @@
 <title>ArchiGen AI</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="viewer/viewer.css">
+<link rel="stylesheet" href="compliance.css">
 <link rel="icon" href="data:,">
 <script type="importmap">
 {"imports":{"three":"./assets/three/three.module.js","three/addons/controls/OrbitControls.js":"./assets/three/OrbitControls.js"}}
@@ -85,6 +86,39 @@
     <div class="cols">
       <div class="panel">
         <h2>Source du plan</h2>
+        <section class="regulatory-selection" aria-label="Contexte réglementaire">
+          <label for="reg-profile">Profil réglementaire</label>
+          <select id="reg-profile" aria-describedby="reg-scope"></select>
+          <div id="reg-context" hidden>
+            <p class="muted" id="reg-scope">Ce règlement s’applique aux zones officiellement désignées pour l’habitat économique au Maroc.</p>
+            <label for="reg-designation">Référence officielle de désignation de la zone</label>
+            <input id="reg-designation" type="text" maxlength="1000" autocomplete="off" aria-describedby="reg-designation-help">
+            <p class="muted reg-help" id="reg-designation-help">Requise pour adapter une génération et établir l’applicabilité lors d’un import.</p>
+            <div class="reg-fields">
+              <div>
+                <label for="reg-coast">Distance vérifiée à la côte (km)</label>
+                <input id="reg-coast" type="number" min="0" step="any">
+              </div>
+              <div>
+                <label for="reg-coast-source">Source de la distance</label>
+                <input id="reg-coast-source" type="text" maxlength="1000" autocomplete="off">
+              </div>
+            </div>
+            <details class="reg-options">
+              <summary>Précisions pour la génération</summary>
+              <div class="reg-fields">
+                <div>
+                  <label for="reg-ceiling">Hauteur libre souhaitée (m)</label>
+                  <input id="reg-ceiling" type="number" min="0.01" step="any">
+                </div>
+                <div>
+                  <label for="reg-principal">Identifiant de la pièce principale <small>(si ambiguë)</small></label>
+                  <input id="reg-principal" type="text" maxlength="120" autocomplete="off">
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
         <label>Description en langage naturel <small>(module Personne 1)</small></label>
         <textarea id="nl-text" rows="4" placeholder="Maison de 3 chambres, séjour ouvert sur la cuisine, terrain 20 x 15 m…"></textarea>
         <button id="btn-generate">Générer le plan</button>
@@ -159,11 +193,53 @@
           <button id="btn-validate" class="secondary">Valider / afficher</button>
         </div>
       </div>
-      <div class="panel">
-        <h2>Aperçu 2D</h2>
-        <div id="plan-view" class="plan-view"><p class="muted">Aucun plan chargé.</p></div>
-        <div id="plan-info" class="muted"></div>
-        <ul id="plan-warnings" class="warnings" hidden></ul>
+      <div class="plan-results">
+        <div class="panel">
+          <h2>Aperçu 2D</h2>
+          <div id="plan-view" class="plan-view"><p class="muted">Aucun plan chargé.</p></div>
+          <div id="plan-info" class="muted"></div>
+          <ul id="plan-warnings" class="warnings" hidden></ul>
+        </div>
+        <section id="compliance-panel" class="panel compliance-panel" aria-labelledby="compliance-title" hidden>
+          <div class="compliance-heading">
+            <div>
+              <h2 id="compliance-title">Conformité réglementaire</h2>
+              <p id="compliance-meta" class="muted"></p>
+            </div>
+            <button id="compliance-download" type="button" class="secondary">Télécharger le rapport PDF</button>
+          </div>
+          <p id="compliance-status" role="status" class="muted" hidden></p>
+          <p id="compliance-envelope" class="muted" hidden></p>
+          <div id="compliance-outcome" hidden></div>
+          <div id="compliance-adjustments" hidden></div>
+          <details id="compliance-requirements" hidden>
+            <summary>Programme initial et corrigé</summary>
+            <div id="compliance-programs" class="reg-fields"></div>
+          </details>
+          <details id="compliance-evidence" hidden>
+            <summary>Renseigner les preuves de l’import</summary>
+            <form id="compliance-evidence-form">
+              <label for="compliance-principal">Pièce principale</label>
+              <select id="compliance-principal"></select>
+              <p class="muted reg-help">Renseignez uniquement les usages et les hauteurs sous plafond horizontal que vous avez vérifiés.</p>
+              <div id="compliance-spaces"></div>
+              <button id="compliance-reevaluate" type="submit">Réévaluer le plan</button>
+            </form>
+          </details>
+          <div id="compliance-checks" hidden>
+            <h3>Contrôles du plan</h3>
+            <div id="compliance-filters" class="compliance-filters" role="group" aria-label="Filtrer par statut"></div>
+            <label id="compliance-highlight-control" class="compliance-highlight" hidden>
+              <input id="compliance-highlight" type="checkbox"> Surbrillance dans les vues 2D et 3D
+            </label>
+            <a id="compliance-view-link" href="#viewer-title" hidden>Voir la maquette 3D</a>
+            <ul id="compliance-findings" class="compliance-list"></ul>
+          </div>
+          <details id="compliance-limits" hidden>
+            <summary>Limites de la vérification</summary>
+            <ul id="compliance-scope"></ul>
+          </details>
+        </section>
       </div>
     </div>
   </section>

@@ -27,8 +27,9 @@ _SPECS = {
 }
 
 
-def load(name: str) -> Callable:
+def load(name: str, *, entrypoint: str | None = None) -> Callable:
     module_name, func_name = _SPECS[name]
+    func_name = entrypoint or func_name
     try:
         mod = importlib.import_module(module_name)
     except ImportError as e:

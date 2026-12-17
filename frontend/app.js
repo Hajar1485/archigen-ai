@@ -1,6 +1,7 @@
 // Interface ArchiGen AI : parcours plan -> thermique. Aucune donnée n'est injectée via innerHTML.
 import { connectViewer } from "./viewer/controller.js";
 import { connectPlanImport } from "./plan-import.js";
+import { connectCompliance } from "./compliance.js";
 const $ = (id) => document.getElementById(id);
 const releaseViewer = connectViewer($("view3d"));
 window.addEventListener("pagehide", e => { if (!e.persisted) releaseViewer(); });
@@ -36,7 +37,7 @@ async function api(path, options = {}) {
     let msg = err?.message || body?.detail || `Erreur ${resp.status}`;
     if (err?.details?.length) msg += " — " + err.details.map((d) => `${d.field || d.loc || ""} ${d.message || d.msg || ""}`).join("; ");
     if (err?.fallback) msg += " (" + err.fallback + ")";
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), {payload:err});
   }
   return body;
 }
@@ -50,6 +51,7 @@ async function guarded(button, fn) {
 }
 
 const postJSON = (path, data) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+const compliance = connectCompliance({api, showError});
 
 // ---------- onglets & statut ----------
 $("tabs").addEventListener("click", (e) => {
@@ -80,7 +82,7 @@ function showWarnings(list = []) {
   ul.hidden = list.length === 0;
 }
 
-function setPlan(plan) {
+function setPlan(plan, presentation) {
   $("viewer-example").value = "";
   showWarnings();
   currentPlan = plan;
@@ -91,6 +93,7 @@ function setPlan(plan) {
   const summary = count ? `${count} espaces` : `${plan.rooms.length} pièces`;
   $("plan-info").textContent = `${summary}, ${plan.walls.length} murs, ${plan.openings.length} ouvertures — ${area.toFixed(1)} m² au total`;
   document.dispatchEvent(new CustomEvent("plan-changed", { detail: plan })); // point d'accroche pour la 3D (Personne 2)
+  compliance.setPlan(plan, presentation);
 }
 
 // Nom de la pièce, réduit ou coupé en deux lignes pour tenir dans sa largeur (~0,55 em par lettre).
@@ -136,6 +139,7 @@ function renderPlan(plan) {
   const spaces = plan.import_metadata?.spaces ?? [];
   for (const r of plan.rooms) {
     add("rect", { x: r.x, y: -(r.y + r.h), width: r.w, height: r.h, fill: "#e9f0fb",
+      "data-element-kind": "room", "data-element-id": r.id,
       stroke: spaces.length ? "none" : "#8aa0c4", "stroke-width": 0.05 });
     if (!spaces.length) roomLabel(svg, r);
   }
@@ -149,14 +153,16 @@ function renderPlan(plan) {
   }
   const walls = Object.fromEntries(plan.walls.map((w) => [w.id, w]));
   for (const w of plan.walls)
-    add("line", { x1: w.x1, y1: -w.y1, x2: w.x2, y2: -w.y2, stroke: "#1d2330", "stroke-width": w.thickness });
+    add("line", { x1: w.x1, y1: -w.y1, x2: w.x2, y2: -w.y2, stroke: "#1d2330",
+      "stroke-width": w.thickness, "data-element-kind": "wall", "data-element-id": w.id });
   for (const o of plan.openings) {
     const w = walls[o.wall_id]; if (!w) continue;
     const L = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
     const ux = (w.x2 - w.x1) / L, uy = (w.y2 - w.y1) / L;
     const a = [w.x1 + ux * o.offset, w.y1 + uy * o.offset];
     const b = [a[0] + ux * o.width, a[1] + uy * o.width];
-    add("line", { x1: a[0], y1: -a[1], x2: b[0], y2: -b[1], stroke: o.kind === "window" ? "#2aa7e0" : "#d9822b", "stroke-width": w.thickness * 0.7 });
+    add("line", { x1: a[0], y1: -a[1], x2: b[0], y2: -b[1], stroke: o.kind === "window" ? "#2aa7e0" : "#d9822b",
+      "stroke-width": w.thickness * 0.7, "data-element-kind": "opening", "data-element-id": o.id });
   }
   add("text", { x: x1 + m * 0.6, y: -(y1 + m * 0.4), "font-size": 0.6, "text-anchor": "end" }, "N ↑");
   $("plan-view").replaceChildren(svg);
@@ -198,16 +204,21 @@ function showWait(button, box, timer) {
 }
 
 $("btn-generate").onclick = (e) => guarded(e.target, async () => {
+  const description = $("nl-text").value;
+  const options = compliance.requestOptions("generated");
   const stopWait = showWait(e.target, $("gen-status"), $("gen-timer"));
   try {
-    const r = await postJSON("/api/plan/generate", { text: $("nl-text").value });
-    setPlan(r.plan);
+    const r = await postJSON("/api/plan/generate", {text:description, ...options});
+    setPlan(r.plan, {regulation:r.regulation, description, source:"generated"});
     showWarnings(r.warnings);
+  } catch (error) {
+    compliance.showFailure(error.payload, description);
+    throw error;
   } finally {
     stopWait();
   }
 });
-connectPlanImport({ api, setPlan, getPlan: () => currentPlan, showWarnings, showError });
+connectPlanImport({ api, setPlan, getPlan: () => currentPlan, showWarnings, showError, compliance });
 
 // ---------- thermique ----------
 const UNITS = { Relative_Compactness: "", Surface_Area: "m²", Wall_Area: "m²", Roof_Area: "m²", Overall_Height: "m", Glazing_Area: "ratio vitrage/sol" };

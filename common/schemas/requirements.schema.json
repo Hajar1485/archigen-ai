@@ -163,6 +163,20 @@
       "title": "Building Type",
       "type": "string"
     },
+    "ceiling_height": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Hauteur libre souhaitée, en mètres",
+      "title": "Ceiling Height"
+    },
     "max_building_depth": {
       "anyOf": [
         {

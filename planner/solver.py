@@ -15,7 +15,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from itertools import permutations
-from math import sqrt
+from fractions import Fraction
+from math import ceil, floor, sqrt
+from typing import Callable
 
 from ortools.sat.python import cp_model
 
@@ -45,6 +47,48 @@ def u(meters: float) -> int:
 
 class PlanningError(RuntimeError):
     """Aucune disposition faisable pour ce programme."""
+
+
+@dataclass(frozen=True)
+class Daylight:
+    minimum: float
+    area_ratio: float
+    minimum_side: float
+    max_height: int
+
+    # Réserve de conception latérale et sous linteau, en unités de dessin.
+    margin = 5
+    sill = 0.9
+
+    @property
+    def ratio(self) -> Fraction:
+        return Fraction(str(self.area_ratio))
+
+    @property
+    def side_units(self) -> int:
+        return _at_least(self.minimum_side / UNIT)
+
+    @property
+    def area_units(self) -> int:
+        return _at_least(self.minimum * AREA_UNIT)
+
+    def required_area(self, room_area: int) -> int:
+        return max(self.area_units, ceil(self.ratio * room_area))
+
+
+@dataclass(frozen=True)
+class RoomLimits:
+    area: float = 0
+    side: float = 0
+    daylight: Daylight | None = None
+
+
+def _at_least(value: float) -> int:
+    return ceil(value - 1e-9)
+
+
+def _at_most(value: float) -> int:
+    return floor(value + 1e-9)
 
 
 @dataclass
@@ -98,6 +142,7 @@ class Layout:
     unmet: list[tuple[str, str, str, str]] = field(default_factory=list)  # (kind, a, b, strength)
     status: str = ""
     seconds: float = 0.0
+    objective: float = 0.0
 
 
 # ---------- programme -> spécifications ----------
@@ -201,17 +246,23 @@ def _var(model: cp_model.CpModel, lo: int, hi: int, name: str):
 
 
 def _solve_once(bands: list[list[Spec]], hall: HallSpec, req: Requirements,
-                aspect: bool, timeout: float) -> Layout | None:
+                aspect: bool, timeout: float, limits: dict[str, RoomLimits] | None = None,
+                requested: Requirements | None = None) -> Layout | None:
     bands = [b for b in bands if b]
     m = cp_model.CpModel()
-    max_w = u(req.max_building_width - 2 * EXT_WALL * UNIT) if req.max_building_width else u(18)
-    max_d = u(req.max_building_depth - 2 * EXT_WALL * UNIT) if req.max_building_depth else u(14)
+    regulated = limits is not None
+    upper_units = (lambda metres: _at_most(metres / UNIT)) if regulated else u
+    lower_units = (lambda metres: _at_least(metres / UNIT)) if regulated else u
+    max_w = upper_units(req.max_building_width - 2 * EXT_WALL * UNIT) if req.max_building_width else u(18)
+    max_d = upper_units(req.max_building_depth - 2 * EXT_WALL * UNIT) if req.max_building_depth else u(14)
     if max_w < u(3) or max_d < u(3):
         raise PlanningError("Enveloppe maximale trop petite.")
 
     W = m.NewIntVar(u(3), max_w, "W")
     depths, rooms, devs = [], {}, []
     big = 3_000_000
+    regulated_specs = {room.id: room for room in req.rooms} if regulated else {}
+    original_targets = {room.id: room.target_area for room in requested.rooms} if requested else {}
 
     def deviation(expr, target: int, name: str):
         diff = m.NewIntVar(-big, big, f"diff_{name}")
@@ -221,29 +272,48 @@ def _solve_once(bands: list[list[Spec]], hall: HallSpec, req: Requirements,
         return dev
 
     for bi, specs in enumerate(bands):
-        d = _var(m, u(max(s.min_d for s in specs)), max_d, f"d{bi}")
+        d = _var(m, lower_units(max(s.min_d for s in specs)), max_d, f"d{bi}")
         depths.append(d)
         widths = []
         for s in specs:
-            w = _var(m, u(s.min_w), max_w, f"w_{s.id}")
-            a = _var(m, round(s.min_area * AREA_UNIT), round(s.max_area * AREA_UNIT), f"a_{s.id}")
+            w = _var(m, lower_units(s.min_w), max_w, f"w_{s.id}")
+            if regulated:
+                room = regulated_specs[s.id]
+                limit = limits.get(s.id, RoomLimits())
+                low = max(room.min_area or 0, limit.area)
+                high = _at_most(room.max_area * AREA_UNIT) if room.max_area else max_w * max_d
+                a = _var(m, _at_least(low * AREA_UNIT), min(high, max_w * max_d), f"a_{s.id}")
+                if limit.daylight:
+                    light = limit.daylight
+                    available = w - 2 * light.margin
+                    m.Add(available >= light.side_units)
+                    m.Add(available * light.max_height >= light.area_units)
+                    ratio = light.ratio
+                    m.Add(available * light.max_height * ratio.denominator >= a * ratio.numerator)
+            else:
+                a = _var(m, round(s.min_area * AREA_UNIT), round(s.max_area * AREA_UNIT), f"a_{s.id}")
             m.AddMultiplicationEquality(a, [w, d])
             if aspect:
                 m.Add(w <= MAX_ASPECT * d)
                 m.Add(d <= MAX_ASPECT * w)
-            devs.append(deviation(a, round(s.target * AREA_UNIT), s.id))
+            target = original_targets.get(s.id) or s.target
+            devs.append(deviation(a, round(target * AREA_UNIT), s.id))
             widths.append(w)
             rooms[s.id] = w
         m.Add(sum(widths) + PARTITION * (len(widths) - 1) == W)
 
-    dh_lo = u(hall.min_d)
+    dh_lo = lower_units(hall.min_d)
     dH = _var(m, dh_lo, max(u(2.0), dh_lo), "dH")
-    a_lo = round(hall.min_area * AREA_UNIT) if hall.min_area else 0
-    a_hi = round(hall.max_area * AREA_UNIT) if hall.max_area else max_w * max(u(2.0), dh_lo)
+    area_lower = _at_least if regulated else round
+    area_upper = _at_most if regulated else round
+    a_lo = area_lower(hall.min_area * AREA_UNIT) if hall.min_area else 0
+    a_hi = area_upper(hall.max_area * AREA_UNIT) if hall.max_area else max_w * max(u(2.0), dh_lo)
     ah = _var(m, a_lo, a_hi, "a_hall")
     m.AddMultiplicationEquality(ah, [W, dH])
     if hall.target:
         devs.append(deviation(ah, round(hall.target * AREA_UNIT), "hall"))
+    if regulated and hall.id in regulated_specs and regulated_specs[hall.id].min_width:
+        m.Add(W >= lower_units(regulated_specs[hall.id].min_width))
 
     D = m.NewIntVar(0, max_d, "D")
     m.Add(D == sum(depths) + dH + PARTITION * len(bands))   # len(bands)+1 bandes -> len(bands) cloisons
@@ -291,7 +361,7 @@ def _solve_once(bands: list[list[Spec]], hall: HallSpec, req: Requirements,
         y += depth + PARTITION
     name = "OPTIMAL" if status == cp_model.OPTIMAL else "FEASIBLE"
     return Layout(rects, stack, solver.Value(W), solver.Value(D), hall.id, {},
-                  status=name, seconds=round(solver.WallTime(), 3))
+                  status=name, seconds=round(solver.WallTime(), 3), objective=solver.ObjectiveValue())
 
 
 def solve(req: Requirements, timeout: float | None = None) -> Layout:
@@ -313,11 +383,77 @@ def solve(req: Requirements, timeout: float | None = None) -> Layout:
             "Aucune disposition faisable : assouplir les surfaces, les dimensions "
             "minimales ou la taille maximale du bâtiment.")
 
-    layout.types = {r.id: r.type.lower() for r in req.rooms}
-    if hall.id not in layout.types:
-        layout.types[hall.id] = "corridor"
-    _relations(layout, req)
+    _complete(layout, req)
     return layout
+
+
+def _complete(layout: Layout, req: Requirements) -> None:
+    layout.types = {r.id: r.type.lower() for r in req.rooms}
+    if layout.hall_id not in layout.types:
+        layout.types[layout.hall_id] = "corridor"
+    _relations(layout, req)
+
+
+def _unite_required_neighbors(south: list[Spec], north: list[Spec],
+                              required: list[frozenset]) -> tuple[list[Spec], list[Spec]]:
+    """Propose une répartition où chaque groupe lié partage une bande."""
+    groups = []
+    for pair in required:
+        linked = [group for group in groups if group & pair]
+        groups = [group for group in groups if group not in linked]
+        groups.append(frozenset.union(pair, *linked))
+    south_ids = {item.id for item in south}
+    specs = south + north
+    for group in groups:
+        southern = sum(item.target for item in south if item.id in group)
+        northern = sum(item.target for item in north if item.id in group)
+        if southern >= northern:
+            south_ids.update(group)
+        else:
+            south_ids.difference_update(group)
+    return ([item for item in specs if item.id in south_ids],
+            [item for item in specs if item.id not in south_ids])
+
+
+def solve_regulated(req: Requirements, original: Requirements, limits: dict[str, RoomLimits],
+                    accept: Callable[[Layout], bool], timeout: float | None = None) -> Layout:
+    """Compare les dispositions à bandes dans un budget CP-SAT partagé."""
+    timeout = timeout or float(os.getenv("ARCHIGEN_SOLVER_TIMEOUT", "10"))
+    specs, hall = _specs(req)
+    rooms = {r.id: r for r in req.rooms}
+    for spec in specs:
+        limit = limits.get(spec.id, RoomLimits())
+        room = rooms[spec.id]
+        # Le constructeur réserve 20 unités autour des portes et passages.
+        spec.min_w = max(21 * UNIT, room.min_width or 0, limit.side)
+        spec.min_d = max(21 * UNIT, room.min_depth or 0, limit.side)
+    weights = _weights(req)
+    assignments = list(_assignments(specs))
+    mandatory = [frozenset(rel.room_ids) for rel in req.relationships
+                 if rel.strength == "mandatory" and hall.id not in rel.room_ids]
+    if mandatory:
+        assignments.append(_unite_required_neighbors(*assignments[0], mandatory))
+    assignments.append((specs, []))
+    candidates = {}
+    for south, north in assignments:
+        key = (frozenset(item.id for item in south), frozenset(item.id for item in north))
+        candidates.setdefault(key, [_order(south, weights), _order(north, weights)])
+    accepted = []
+    for bands in candidates.values():
+        neighbors = {frozenset((left.id, right.id)) for band in bands for left, right in zip(band, band[1:])}
+        if any(pair not in neighbors for pair in mandatory):
+            continue
+        try:
+            layout = _solve_once(bands, hall, req, False, timeout / len(candidates), limits, original)
+        except PlanningError:
+            continue
+        if layout:
+            _complete(layout, req)
+            if accept(layout):
+                accepted.append(layout)
+    if not accepted:
+        raise PlanningError("Aucune disposition réglementaire vérifiée dans les variantes à bandes et le temps impartis.")
+    return min(accepted, key=lambda layout: layout.objective)
 
 
 def _relations(layout: Layout, req: Requirements) -> None:

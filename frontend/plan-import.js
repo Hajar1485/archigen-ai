@@ -12,7 +12,7 @@ function polygonPath(points) {
   return "M " + points.map(([x, y]) => x + "," + y).join(" L ") + " Z";
 }
 
-export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showError }) {
+export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showError, compliance }) {
   const $ = id => document.getElementById(id);
   const input = $("img-file"), image = $("img-preview"), overlay = $("img-overlay");
   const mode = $("img-mode");
@@ -32,8 +32,12 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     exportButton.hidden = true;
     $("img-spaces").hidden = true;
   }
-  function publish(plan, warnings) {
-    setPlan(plan);
+  function changeCalibration() {
+    if (validatedPlan && validatedPlan === getPlan()) pendingImport(true);
+    invalidateExport();
+  }
+  function publish(plan, warnings, presentation) {
+    setPlan(plan, presentation);
     validatedPlan = getPlan();
     importWarnings = warnings;
     exportButton.hidden = false;
@@ -67,7 +71,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       });
       if (validatedPlan !== source || getPlan() !== source) return;
       publish(result.plan, [...importWarnings.filter(w => !w.startsWith("Accès depuis l'extérieur")),
-        ...result.warnings]);
+        ...result.warnings], {retainCompliance:true});
       status.textContent = "Noms enregistrés dans le plan et le JSON.";
     } catch (error) {
       showError(error.message);
@@ -82,10 +86,11 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     $("plan-view").closest(".panel").hidden = active;
     $("plan-json").hidden = active;
     $("btn-validate").disabled = active;
+    compliance.setPending(active);
   }
   $("img-previous").addEventListener("click", () => pendingImport(false));
   document.addEventListener("plan-changed", () => { invalidateExport(); pendingImport(false); });
-  distance.addEventListener("input", invalidateExport);
+  distance.addEventListener("input", changeCalibration);
   exportButton.addEventListener("click", () => {
     if (!validatedPlan || getPlan() !== validatedPlan) { invalidateExport(); return; }
     const url = URL.createObjectURL(new Blob([JSON.stringify(validatedPlan, null, 2)], {type:"application/json"}));
@@ -423,7 +428,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       return;
     }
     if (points.length === 2) points = [];
-    invalidateExport();
+    changeCalibration();
     points.push(point);
     status.textContent = points.length === 1 ? "Choisissez le deuxième point."
       : "Indiquez la longueur réelle du segment, puis importez.";
@@ -517,7 +522,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   });
   overlay.addEventListener("blur", redraw);
   reset.addEventListener("click", () => {
-    invalidateExport();
+    changeCalibration();
     points = [];
     cursor = null;
     reset.disabled = true;
@@ -544,6 +549,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       return;
     }
     const form = new FormData();
+    let context;
     form.append("image", file);
     form.append("mode", mode.value);
     if (edits.length) form.append("corrections", JSON.stringify({evidence_key:review.evidence_key, edits}));
@@ -551,6 +557,16 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       form.append("known_dimension_m", distance.value);
       for (const [index, key] of ["x1", "y1", "x2", "y2"].entries())
         form.append(key, points.flat()[index]);
+      try {
+        context = compliance.requestOptions("imported");
+        if (context.regulatory_profile) {
+          form.append("regulatory_profile", context.regulatory_profile);
+          form.append("regulatory_context", JSON.stringify(context.regulatory_context));
+        }
+      } catch (error) {
+        showError(error.message);
+        return;
+      }
     }
     const request = revision;
     invalidateExport();
@@ -588,7 +604,8 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       }
       const accepted = !review || ["automatic", "assisted"].includes(review.state);
       if (response.plan && accepted && previous === getPlan()) {
-        publish(response.plan, response.warnings);
+        publish(response.plan, response.warnings,
+          {regulation:response.regulation, context, description:file.name, source:"imported"});
         status.textContent = (review?.state === "assisted" ? "Plan métrique corrigé et validé." : "Plan métrique reconstruit automatiquement.")
           + " Comparez les pièces et les ouvertures à l’image avant d’utiliser le JSON.";
       } else if (response.plan) {

@@ -41,6 +41,7 @@ class Requirements(ContractModel):
     target_total_area: PositiveFloat = Field(description="Cible de surface brute de plancher, m²")
     max_building_width: PositiveFloat | None = None
     max_building_depth: PositiveFloat | None = None
+    ceiling_height: PositiveFloat | None = Field(default=None, description="Hauteur libre souhaitée, en mètres")
     rooms: list[RoomRequirement] = Field(min_length=1)
     relationships: list[Relationship] = Field(default_factory=list)
 
