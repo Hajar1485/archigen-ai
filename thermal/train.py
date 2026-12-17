@@ -11,16 +11,17 @@ import pandas as pd
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import GroupKFold, GroupShuffleSplit, KFold, cross_val_predict
+from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from .data import FEATURES, TARGETS, ROOT, clean_dataset, feature_domain, load_dataset, shape_groups
+from .data import FEATURES, TARGETS, ROOT, clean_dataset, feature_domain, load_dataset
 
 MODEL_DIR = ROOT / "models"
 MODEL_PATH = MODEL_DIR / "thermal_models.joblib"
 METRICS_PATH = MODEL_DIR / "metrics.json"
 SEED = 42
+N_FOLDS = 5
 
 
 def candidates() -> dict:
@@ -38,39 +39,40 @@ def _metrics(y, pred) -> dict:
             "r2": float(r2_score(y, pred))}
 
 
+def cross_validate(make, X, y, folds) -> dict:
+    """Validation croisée : erreurs calculées pli par pli, puis moyenne et écart-type sur les plis."""
+    per_fold = []
+    for tr, te in folds:
+        model = make().fit(X.iloc[tr], y.iloc[tr])
+        per_fold.append(_metrics(y.iloc[te], model.predict(X.iloc[te])))
+    out = {"folds": per_fold}
+    for key in ("mae", "rmse", "r2"):
+        values = np.array([f[key] for f in per_fold])
+        out[key] = {"mean": float(values.mean()), "std": float(values.std(ddof=1))}
+    return out
+
+
 def train(csv_path=None, save: bool = True) -> dict:
     t0 = time.time()
     raw = load_dataset(csv_path)
     df, quality = clean_dataset(raw)
-    X, groups = df[FEATURES], shape_groups(df)
+    X = df[FEATURES]
 
-    # Jeu de test : formes entières mises de côté (généralisation à une forme jamais vue).
-    gss = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=SEED)
-    tr, te = next(gss.split(X, groups=groups))
-    # Jeu de test aléatoire classique (optimiste : mêmes formes que l'entraînement).
-    rng_tr, rng_te = next(KFold(n_splits=4, shuffle=True, random_state=SEED).split(X))
+    # Validation croisée normale : 5 plis tirés au hasard, chaque ligne testée exactement une fois.
+    folds = list(KFold(n_splits=N_FOLDS, shuffle=True, random_state=SEED).split(X))
 
     report: dict = {"dataset": quality, "domain": feature_domain(df), "targets": {},
-                    "split": {"train_rows": len(tr), "test_rows": len(te),
-                              "test_shapes": int(groups.iloc[te].nunique())}}
+                    "validation": {"method": "KFold", "n_splits": N_FOLDS, "shuffle": True, "seed": SEED,
+                                   "rows": len(df)}}
     final_models, chosen = {}, {}
 
     for target in TARGETS:
         y = df[target]
         rows = {}
         for name, make in candidates().items():
-            cv_pred = cross_val_predict(make(), X, y, groups=groups, cv=GroupKFold(n_splits=4))
-            m = make().fit(X.iloc[tr], y.iloc[tr])
-            m_rand = make().fit(X.iloc[rng_tr], y.iloc[rng_tr])
-            rows[name] = {
-                "cv_by_shape": _metrics(y, cv_pred),
-                "test_unseen_shapes": _metrics(y.iloc[te], m.predict(X.iloc[te])),
-                "test_random_split": _metrics(y.iloc[rng_te], m_rand.predict(X.iloc[rng_te])),
-            }
-        # Sélection sur la précision dans le domaine (split aléatoire). Les erreurs sur formes
-        # jamais vues (CV par forme) sont rapportées à côté : elles sont bien plus élevées et
-        # concernent les maisons de plain-pied, hors du domaine du dataset.
-        best = min(rows, key=lambda n: rows[n]["test_random_split"]["mae"])
+            rows[name] = {"cv5": cross_validate(make, X, y, folds)}
+        # Sélection sur la MAE moyenne des 5 plis.
+        best = min(rows, key=lambda n: rows[n]["cv5"]["mae"]["mean"])
         chosen[target] = best
         final = candidates()[best]().fit(X, y)
         final_models[target] = final
@@ -83,7 +85,9 @@ def train(csv_path=None, save: bool = True) -> dict:
 
     report["train_seconds"] = round(time.time() - t0, 2)
     report["note"] = ("Données simulées (12 formes de bâtiments) : prédictions indicatives, "
-                      "non certifiées. Hors du domaine du dataset, l'incertitude est forte.")
+                      "non certifiées. Les plis aléatoires partagent les mêmes 12 formes : l'erreur est "
+                      "optimiste pour une forme jamais vue et pour une maison de plain-pied, hors du "
+                      "domaine du dataset.")
     if save:
         MODEL_DIR.mkdir(exist_ok=True)
         joblib.dump({"models": final_models, "domain": report["domain"], "selected": chosen,
@@ -98,5 +102,6 @@ if __name__ == "__main__":
     for t, d in rep["targets"].items():
         print(f"== {t} -> {d['selected']}")
         for n, r in d["candidates"].items():
-            print(f"  {n:18s} CV-forme MAE={r['cv_by_shape']['mae']:.2f} R2={r['cv_by_shape']['r2']:.3f} | "
-                  f"test aléatoire MAE={r['test_random_split']['mae']:.2f} R2={r['test_random_split']['r2']:.3f}")
+            c = r["cv5"]
+            print(f"  {n:18s} 5-fold MAE={c['mae']['mean']:.2f}±{c['mae']['std']:.2f} "
+                  f"RMSE={c['rmse']['mean']:.2f} R2={c['r2']['mean']:.3f}")

@@ -21,7 +21,6 @@ from thermal import predict as thermal
 from thermal.data import FEATURES
 from thermal.features import features_from_plan
 from thermal.train import METRICS_PATH
-from thermal.train_synthetic import SYNTH_METRICS_PATH
 
 from . import modules
 
@@ -76,14 +75,10 @@ async def _unexpected(_: Request, exc: Exception):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "thermal_model_trained": thermal.MODEL_PATH.exists(),
-            "thermal_synthetic_model_trained": thermal.SYNTH_MODEL_PATH.exists(),
             "modules": modules.status()}
 
 
 # ---------- thermique ----------
-
-# Source du modèle : « uci » (défaut) ou « synthetic » (maisons de plain-pied générées).
-Source = Literal["uci", "synthetic"]
 
 class ThermalFeatures(BaseModel):
     Relative_Compactness: float = Field(gt=0, le=1)
@@ -97,34 +92,33 @@ class ThermalFeatures(BaseModel):
 
 
 @app.post("/api/thermal/predict")
-def thermal_predict(f: ThermalFeatures, source: Source = "uci"):
+def thermal_predict(f: ThermalFeatures):
     """Prédiction depuis les 8 variables UCI saisies à la main."""
-    return thermal.predict(f.model_dump(), source)
+    return thermal.predict(f.model_dump())
 
 
 @app.post("/api/thermal/predict-plan")
-def thermal_predict_plan(plan: Plan, source: Source = "uci"):
+def thermal_predict_plan(plan: Plan):
     """Prédiction depuis le JSON commun : les 8 variables sont calculées depuis le plan."""
     report = validate_geometry(plan)
     if report.errors:
         return geometry_error(report.errors)
     feats, details = features_from_plan(plan)
-    res = thermal.predict(feats, source)
+    res = thermal.predict(feats)
     res["computed_from_plan"] = details
     return res
 
 
 @app.get("/api/thermal/metrics")
-def thermal_metrics(source: Source = "uci"):
-    path = SYNTH_METRICS_PATH if source == "synthetic" else METRICS_PATH
-    if not path.exists():
-        thermal.get_bundle(source=source)  # entraîne si nécessaire
-    return json.loads(path.read_text(encoding="utf-8"))
+def thermal_metrics():
+    if not METRICS_PATH.exists():
+        thermal.get_bundle()  # entraîne si nécessaire
+    return json.loads(METRICS_PATH.read_text(encoding="utf-8"))
 
 
 @app.get("/api/thermal/domain")
-def thermal_domain(source: Source = "uci"):
-    return {"features": FEATURES, "domain": thermal.get_bundle(source=source)["domain"]}
+def thermal_domain():
+    return {"features": FEATURES, "domain": thermal.get_bundle()["domain"]}
 
 
 # ---------- plans ----------

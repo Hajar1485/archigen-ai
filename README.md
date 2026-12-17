@@ -96,12 +96,10 @@ La V1 intégrée dans `main` sert de base à cette phase. `common/schema.py` dé
 | `POST /api/thermal/predict-plan` | JSON commun → variables calculées → prédiction |
 | `GET /api/thermal/metrics`, `/domain` | métriques, domaine de validité |
 
-Les routes thermiques acceptent `?source=uci` (défaut) ou `?source=synthetic` (maisons de plain-pied synthétiques, voir `docs/integration.md`).
-
 Erreurs : `{"error": {"code", "message", ...}}` (422 requête invalide, 502 sortie de module non conforme, 503 module/modèle indisponible).
 
 ## Module thermique : résultats
-Un modèle par cible (chauffage, refroidissement), gradient boosting retenu : MAE ≈ 0,33 et 0,91, R² ≥ 0,98 en split aléatoire. **Sur des formes jamais vues** (validation croisée par forme) la MAE monte à ≈ 4–5 : le dataset n'a que 12 formes. Détails : onglet « Qualité » ou `models/metrics.json`.
+Un modèle par cible (chauffage, refroidissement), gradient boosting retenu. Évaluation par **validation croisée à 5 plis** (`KFold`, mélangée, graine 42) : MAE moyenne ≈ 0,32 ± 0,04 (chauffage) et 0,93 ± 0,10 (refroidissement), R² ≈ 0,998 et 0,980. **Réserve :** les plis aléatoires partagent les mêmes 12 formes, donc cette erreur est optimiste pour une forme jamais vue (une ancienne validation par forme donnait une MAE ≈ 4–5) et pour une maison de plain-pied, hors du domaine du dataset. Détails : onglet « Qualité » ou `models/metrics.json`.
 
 ## Limites
 - Périmètre : maisons de plain-pied, murs droits ; pas d'étage, de structure ni de vérification réglementaire.

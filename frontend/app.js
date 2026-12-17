@@ -206,19 +206,6 @@ $("btn-import").onclick = (e) => guarded(e.target, async () => {
 });
 
 // ---------- thermique ----------
-// Source du modèle (« synthetic » : maisons de plain-pied ; « uci » : dataset UCI), partagée par les 3 onglets.
-let thermalSource = "synthetic";
-const sourceQuery = () => "?source=" + encodeURIComponent(thermalSource);
-document.querySelectorAll(".thermal-source").forEach((sel) => {
-  sel.value = thermalSource;
-  sel.addEventListener("change", () => {
-    thermalSource = sel.value;
-    document.querySelectorAll(".thermal-source").forEach((o) => { o.value = thermalSource; });
-    $("thermal-result").replaceChildren();
-    $("manual-result").replaceChildren();
-    if (!$("tab-quality").hidden) loadMetrics();
-  });
-});
 const UNITS = { Relative_Compactness: "", Surface_Area: "m²", Wall_Area: "m²", Roof_Area: "m²", Overall_Height: "m", Glazing_Area: "ratio vitrage/sol" };
 
 function renderThermal(target, r) {
@@ -248,7 +235,7 @@ function renderThermal(target, r) {
 
 $("btn-thermal-plan").onclick = (e) => guarded(e.target, async () => {
   if (!currentPlan) throw new Error("Chargez ou générez d'abord un plan (onglet 1).");
-  renderThermal("thermal-result", await postJSON("/api/thermal/predict-plan" + sourceQuery(), currentPlan));
+  renderThermal("thermal-result", await postJSON("/api/thermal/predict-plan", currentPlan));
 });
 
 const DEFAULTS = { Relative_Compactness: 0.76, Surface_Area: 661.5, Wall_Area: 416.5, Roof_Area: 122.5, Overall_Height: 7, Orientation: 3, Glazing_Area: 0.25, Glazing_Area_Distribution: 1 };
@@ -268,27 +255,25 @@ $("btn-manual").onclick = (e) => guarded(e.target, async () => {
     if (v === "") throw new Error(`Champ vide : ${k}`);
     data[k] = Number(v);
   }
-  renderThermal("manual-result", await postJSON("/api/thermal/predict" + sourceQuery(), data));
+  renderThermal("manual-result", await postJSON("/api/thermal/predict", data));
 });
 
 // ---------- qualité du modèle ----------
 async function loadMetrics() {
   await guarded(null, async () => {
-    const m = await api("/api/thermal/metrics" + sourceQuery());
+    const m = await api("/api/thermal/metrics");
     const box = el("div");
-    const synthetic = m.source === "synthetic";
-    box.append(el("p", { class: "muted" }, synthetic
-      ? `${m.dataset.rows_out} maisons synthétiques. Test d'extrapolation : les ${m.split.test_rows} plus grandes maisons sont écartées de l'entraînement.`
-      : `${m.dataset.rows_out} lignes utilisées, ${m.dataset.duplicates} doublons. Test : ${m.split.test_shapes} formes jamais vues (${m.split.test_rows} lignes).`));
+    box.append(el("p", { class: "muted" }, `${m.dataset.rows_out} lignes utilisées, ${m.dataset.duplicates} doublons. Validation croisée à ${m.validation.n_splits} plis : moyenne ± écart-type des erreurs sur les plis.`));
     for (const [target, d] of Object.entries(m.targets)) {
       box.append(el("h2", {}, `${target} — modèle retenu : ${d.selected}`));
       const t = el("table");
-      const head = el("tr"); ["Modèle", synthetic ? "MAE (CV par maison)" : "MAE (CV par forme)", synthetic ? "R² (CV par maison)" : "R² (CV par forme)", synthetic ? "MAE (grandes maisons)" : "MAE (formes inconnues)", "MAE (split aléatoire)", "R² (split aléatoire)"].forEach((h) => head.append(el("th", {}, h)));
+      const head = el("tr"); ["Modèle", "MAE (moyenne ± écart-type)", "RMSE (moyenne)", "R² (moyenne)"].forEach((h) => head.append(el("th", {}, h)));
       t.append(head);
       for (const [name, r] of Object.entries(d.candidates)) {
         const tr = el("tr", name === d.selected ? { class: "sel" } : {});
-        [name, r.cv_by_shape.mae, r.cv_by_shape.r2, r.test_unseen_shapes.mae, r.test_random_split.mae, r.test_random_split.r2]
-          .forEach((v) => tr.append(el("td", {}, typeof v === "number" ? v.toFixed(2) : v)));
+        const c = r.cv5;
+        [name, `${c.mae.mean.toFixed(2)} ± ${c.mae.std.toFixed(2)}`, c.rmse.mean.toFixed(2), c.r2.mean.toFixed(3)]
+          .forEach((v) => tr.append(el("td", {}, v)));
         t.append(tr);
       }
       box.append(t);
