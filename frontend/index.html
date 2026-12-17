@@ -172,12 +172,6 @@
     <div class="panel">
       <h2>Estimation thermique du plan courant</h2>
       <p class="muted">Les 8 variables UCI sont calculées depuis le plan. Estimation indicative (données simulées).</p>
-      <label class="source-choice">Modèle thermique
-        <select class="thermal-source">
-          <option value="synthetic">Maisons de plain-pied synthétiques (recommandé)</option>
-          <option value="uci">Données UCI (12 formes)</option>
-        </select>
-      </label>
       <button id="btn-thermal-plan">Estimer chauffage et refroidissement</button>
       <div id="thermal-result"></div>
     </div>
@@ -186,12 +180,6 @@
   <section id="tab-manual" class="tab" hidden>
     <div class="panel">
       <h2>Saisie des 8 variables UCI</h2>
-      <label class="source-choice">Modèle thermique
-        <select class="thermal-source">
-          <option value="synthetic">Maisons de plain-pied synthétiques (recommandé)</option>
-          <option value="uci">Données UCI (12 formes)</option>
-        </select>
-      </label>
       <form id="manual-form" class="grid"></form>
       <button id="btn-manual">Prédire</button>
       <div id="manual-result"></div>
@@ -202,12 +190,6 @@
     <div class="panel">
       <h2>Performances du modèle thermique</h2>
       <p class="muted">Erreurs mesurées séparément pour le chauffage et le refroidissement.</p>
-      <label class="source-choice">Modèle thermique
-        <select class="thermal-source">
-          <option value="synthetic">Maisons de plain-pied synthétiques (recommandé)</option>
-          <option value="uci">Données UCI (12 formes)</option>
-        </select>
-      </label>
       <div id="metrics"></div>
     </div>
   </section>

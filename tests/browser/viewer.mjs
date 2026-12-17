@@ -126,15 +126,11 @@ try {
   await page.mouse.wheel(0,-1000); await paint();
   await shot("05-baies-detail");
   await page.click('[data-tab="thermal"]');
-  const source = page.locator("#tab-thermal .thermal-source");
-  assert.equal(await source.inputValue(), "synthetic");
-  const prediction = page.waitForResponse(res => res.url().endsWith("/api/thermal/predict-plan?source=synthetic"));
+  const prediction = page.waitForResponse(res => res.url().endsWith("/api/thermal/predict-plan"));
   await page.click("#btn-thermal-plan");
-  const synthetic = await (await prediction).json();
-  assert.equal(synthetic.source, "synthetic");
+  const thermal = await (await prediction).json();
+  assert.ok(thermal.heating_load !== undefined || thermal.predictions);
   await page.waitForSelector("#thermal-result .metric");
-  await source.selectOption("uci");
-  await page.click("#btn-thermal-plan");
   await page.waitForSelector("#thermal-result .warnings li");
   assert.equal(await page.locator("#thermal-result .warnings li").count(),4);
   await page.click('[data-tab="quality"]'); await page.waitForSelector("#metrics table");

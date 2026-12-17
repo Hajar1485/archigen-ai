@@ -58,6 +58,3 @@ footer { text-align:center; color:var(--muted); font-size:12px; padding:20px; }
 .detection-junction { fill:#b13174; }
 .scale-reference { stroke:#992457; stroke-width:2; }
 .scale-marker { fill:#ad2463; stroke:white; stroke-width:2; }
-
-.source-choice { display:block; margin:.6rem 0; font-weight:600; }
-.source-choice select { display:block; margin-top:.25rem; max-width:100%; }

@@ -47,7 +47,9 @@ def test_metrics_report_separate_targets():
     assert set(rep["targets"]) == {"Heating_Load", "Cooling_Load"}
     for t in rep["targets"].values():
         sel = t["selected"]
-        assert t["candidates"][sel]["test_random_split"]["r2"] > 0.85
+        cv = t["candidates"][sel]["cv5"]
+        assert len(cv["folds"]) == 5 and cv["r2"]["mean"] > 0.85
+        assert cv["mae"]["mean"] == pytest.approx(sum(f["mae"] for f in cv["folds"]) / 5)
 
 
 # ---------- features depuis le plan ----------
