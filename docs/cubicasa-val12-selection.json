@@ -1,0 +1,17 @@
+{
+  "split": "val",
+  "samples": [
+    "high_quality_architectural/1611",
+    "high_quality_architectural/8154",
+    "high_quality_architectural/6257",
+    "high_quality_architectural/6339",
+    "high_quality/13812",
+    "high_quality/13847",
+    "high_quality/13852",
+    "high_quality/14017",
+    "colorful/9395",
+    "colorful/1697",
+    "colorful/8396",
+    "colorful/1603"
+  ]
+}

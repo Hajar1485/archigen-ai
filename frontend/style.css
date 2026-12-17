@@ -37,3 +37,24 @@ th, td { border-bottom:1px solid var(--line); padding:5px 8px; text-align:right;
 th:first-child, td:first-child { text-align:left; }
 tr.sel td { font-weight:600; background:#eef4ff; }
 footer { text-align:center; color:var(--muted); font-size:12px; padding:20px; }
+.import-stage { position:relative; max-width:100%; margin:8px 0; background:#fff; border:1px solid var(--line); }
+.import-stage img { display:block; width:100%; height:auto; image-orientation:from-image; }
+.import-stage svg { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; }
+.import-toggle { display:flex; gap:8px; align-items:center; }
+.import-toggle input { width:auto; }
+#img-review { min-width:0; margin-top:10px; border:1px solid var(--line); border-radius:8px; }
+#img-review .row { flex-wrap:wrap; }
+#img-review legend { font-weight:600; }
+#img-guidance { margin:4px 0; }
+#img-tool-help { position:sticky; bottom:0; padding:8px; background:#eef4ff; color:#163464; }
+#img-diagnostics { max-height:9em; overflow:auto; }
+#img-overlay .uncertain { stroke:#b74900; stroke-width:2; stroke-dasharray:5 3; }
+.detection { fill-opacity:.24; stroke-width:1.2; }
+.detection-room { fill:#21a093; stroke:#167970; }
+.detection-outside { fill:#78a253; stroke:#577f38; }
+.detection-wall, .detection-railing { fill:#47669e; stroke:#3d5888; }
+.detection-door { fill:#bf621d; stroke:#a34613; }
+.detection-window { fill:#34b7e2; stroke:#08779d; }
+.detection-junction { fill:#b13174; }
+.scale-reference { stroke:#992457; stroke-width:2; }
+.scale-marker { fill:#ad2463; stroke:white; stroke-width:2; }

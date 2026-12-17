@@ -120,6 +120,38 @@
       "title": "Finish",
       "type": "object"
     },
+    "FloorSpace": {
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "default": "",
+          "maxLength": 120,
+          "title": "Name",
+          "type": "string"
+        },
+        "room_ids": {
+          "items": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Room Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "room_ids"
+      ],
+      "title": "FloorSpace",
+      "type": "object"
+    },
     "Furniture": {
       "additionalProperties": false,
       "properties": {
@@ -262,6 +294,14 @@
           ],
           "title": "Scale Status",
           "type": "string"
+        },
+        "spaces": {
+          "description": "Espaces physiques et leurs zones de sol rectangulaires.",
+          "items": {
+            "$ref": "#/$defs/FloorSpace"
+          },
+          "title": "Spaces",
+          "type": "array"
         }
       },
       "required": [

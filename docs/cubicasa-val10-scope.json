@@ -1,0 +1,53 @@
+{
+  "high_quality_architectural/333": {
+    "compatible": false,
+    "reason": "The annotated entrance is substantially nonrectangular and its envelope overlaps two neighboring regions."
+  },
+  "high_quality_architectural/1654": {
+    "compatible": false,
+    "reason": "One level, but the annotated entrance bends around fixed partitions and fills only about 76% of its bounding rectangle."
+  },
+  "high_quality_architectural/5559": {
+    "compatible": false,
+    "reason": "The source contains separate floor diagrams and the archive has an F2 raster."
+  },
+  "high_quality_architectural/3015": {
+    "compatible": false,
+    "reason": "Two distinct level drawings sit side by side in F1, with a second raster also present."
+  },
+  "high_quality_architectural/5748": {
+    "compatible": false,
+    "reason": "Single-level dwelling with an exterior carport. The source and SVG show a diagonal wall and doorway between the living area and northwest bedroom. Retained as a separate diagnostic case for the orthogonal importer. The source dimension 4800 mm is printed over the top porch between the two extension marks.",
+    "calibration": {
+      "start": [
+        548,
+        40
+      ],
+      "end": [
+        1035,
+        40
+      ],
+      "distance_m": 4.8
+    }
+  },
+  "high_quality_architectural/6244": {
+    "compatible": false,
+    "reason": "One level with a branched entrance. The annotated entrance fills about 66% of its box and that box covers the separate storage zones."
+  },
+  "high_quality_architectural/7842": {
+    "compatible": false,
+    "reason": "One level, but the central occupied room wraps around the closet and adjacent rooms. Its rectangular envelope covers the full annotated storage region."
+  },
+  "high_quality_architectural/555": {
+    "compatible": false,
+    "reason": "Curved entry boundary and a branched interior hall. A rectangular entry would add substantial space outside the annotation."
+  },
+  "high_quality_architectural/9885": {
+    "compatible": false,
+    "reason": "Four separate level or section views are visible in the raster, including an F2 listing."
+  },
+  "high_quality_architectural/6136": {
+    "compatible": false,
+    "reason": "Single composite footprint with a deeply stepped entry, attached garage and patio. The entrance annotation fills about 71% of its bounding rectangle."
+  }
+}

@@ -118,13 +118,18 @@ def test_plan_with_unknown_wall_rejected():
     assert client.post("/api/plan/validate", json=bad).status_code == 422
 
 
-def test_missing_modules_give_503_not_crash():
-    r = client.post("/api/plan/generate", json={"text": "maison de 3 chambres"})
-    assert r.status_code in (200, 503)
-    if r.status_code == 503:
-        assert r.json()["error"]["code"] == "module_unavailable"
-    r = client.post("/api/plan/import", files={"image": ("p.png", b"\x89PNG", "image/png")})
-    assert r.status_code in (200, 422, 503)   # 422 : image illisible ou échelle absente (module disponible)
+def test_missing_modules_give_503_not_crash(monkeypatch):
+    from api import modules
+
+    def unavailable(name):
+        raise modules.ModuleUnavailable(f"Module {name} absent")
+
+    monkeypatch.setattr(modules, "load", unavailable)
+    generation = client.post("/api/plan/generate", json={"text": "maison de 3 chambres"})
+    imported = client.post("/api/plan/import", files={"image": ("p.png", b"\x89PNG", "image/png")})
+    for response in (generation, imported):
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == "module_unavailable"
 
 
 def test_import_rejects_wrong_type():

@@ -1,0 +1,28 @@
+{
+  "seed": 20261207,
+  "resolution": 640,
+  "learning_rate": 0.00003,
+  "epochs": 2,
+  "patience": 1,
+  "minimum_delta": 0.0005,
+  "train_manifest": "cubicasa-pilot-train.json",
+  "dev_manifest": "cubicasa-compatible-val20.json",
+  "dev_reviews": "cubicasa-compatible-val20-reviews.json",
+  "test_manifest": "cubicasa-pilot-test.json",
+  "test_reviews": "cubicasa-pilot-test-reviews.json",
+  "screening_samples": [
+    "high_quality_architectural/1611",
+    "high_quality_architectural/6320",
+    "high_quality_architectural/2148",
+    "high_quality/13812",
+    "colorful/14599",
+    "high_quality/8079"
+  ],
+  "evaluation": {
+    "fixed_resolution": 640,
+    "adaptive_resolutions": [512, 640, 768],
+    "adaptive_selection": "production",
+    "recover_wall_strips": false,
+    "final_gate": "Complete the paired development and existing-success comparison; freeze the selected candidate and inference settings before any test inference."
+  }
+}

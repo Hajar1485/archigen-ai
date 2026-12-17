@@ -1,0 +1,38 @@
+{
+  "high_quality_architectural/1611": {"compatible": true, "reason": "One orthogonal studio with a separate bath and kitchen; edge context shows adjacent units and shared circulation."},
+  "high_quality_architectural/1241": {"compatible": true, "reason": "One orthogonal apartment with a separate bedroom, entry and wet rooms; adjacent block details are outside the annotated dwelling."},
+  "high_quality_architectural/6320": {"compatible": true, "reason": "Five predominantly rectangular indoor regions and an exterior balcony. The printed 48.0 is a dwelling area, with no verified linear span."},
+  "high_quality_architectural/2039": {"compatible": true, "reason": "Highlighted single dwelling with axis-aligned rooms, an open kitchen/living boundary and terrace outside the dwelling."},
+  "high_quality_architectural/1846": {"compatible": true, "reason": "One apartment level with straight room boundaries and outside balcony; the labeled elevator is in the common circulation."},
+  "high_quality_architectural/5640": {
+    "compatible": true,
+    "reason": "Three indoor spaces with a partial internal partition and separately marked porch. The printed 3400 mm dimension uses the center and right extension marks.",
+    "calibration": {"start": [304, 35], "end": [696, 36], "distance_m": 3.4}
+  },
+  "high_quality_architectural/8344": {
+    "compatible": true,
+    "reason": "Orthogonal highlighted dwelling with rectangular room zones and accessory terraces. The printed 8834 mm dimension uses the two ticks left of the dwelling.",
+    "calibration": {"start": [351, 404], "end": [354, 1273], "distance_m": 8.834}
+  },
+  "high_quality_architectural/2148": {
+    "compatible": true,
+    "reason": "Single orthogonal level with separate living and sauna, an open kitchenette zone, and exterior terrace. The original printed 5150 mm span is between the first and second top ticks.",
+    "calibration": {"start": [52, 24], "end": [559, 24], "distance_m": 5.15}
+  },
+  "high_quality_architectural/1066": {"compatible": true, "reason": "One orthogonal dwelling with three separate bedrooms and open living/kitchen zones. The raster's 8290 text lacks two unambiguous endpoints."},
+  "high_quality_architectural/7799": {
+    "compatible": true,
+    "reason": "Single-level dimensioned drawing with orthogonal rooms and multiple wet rooms. The first 2800 mm interval is on the bottom horizontal dimension string.",
+    "calibration": {"start": [139, 1091], "end": [421, 1091], "distance_m": 2.8}
+  },
+  "high_quality_architectural/8545": {"compatible": true, "reason": "One highlighted orthogonal apartment with bedroom, wet room and open living/kitchen; the other entry arcs are outside the dwelling."},
+  "high_quality_architectural/8299": {"compatible": true, "reason": "Small one-level cabin with orthogonal main room, sauna and vestibule; porch is separate. Nominal window and door labels were not used as scale."},
+  "high_quality/13812": {"compatible": true, "reason": "One L-shaped orthogonal dwelling with rectangular room zones and shallow service offsets; handwritten marks do not establish a linear dimension."},
+  "high_quality/14017": {"compatible": true, "reason": "Orthogonal three-bedroom apartment, open kitchen/living zones and isolated exterior balcony."},
+  "high_quality/14026": {"compatible": true, "reason": "One orthogonal apartment with long entry, rectangular enclosed rooms and balcony. Blue annotations do not replace the printed geometry."},
+  "colorful/14599": {"compatible": true, "reason": "Stepped orthogonal apartment with straight partitions and an open kitchen zone; balcony is exterior."},
+  "colorful/14887": {"compatible": true, "reason": "One orthogonal apartment with two bedrooms, hall, bath, kitchen and exterior balcony."},
+  "colorful/14927": {"compatible": true, "reason": "Compact one-level orthogonal unit with wet room and open kitchen; the visible graphic bar is numbered but has no readable unit."},
+  "high_quality/1797": {"compatible": true, "reason": "One orthogonal apartment with open hall and rectangular primary room zones."},
+  "high_quality/8079": {"compatible": true, "reason": "Simple orthogonal one-level apartment with two enclosed rooms, bathroom, kitchen and hall."}
+}
