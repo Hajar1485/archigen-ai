@@ -8,6 +8,7 @@ const [x1, y1, x2, y2, metres] = values.map(Number);
 if (!image || (values.length && (values.length !== 5 || !values.every(v => Number.isFinite(Number(v))) || metres <= 0)))
   throw new Error("Usage: node tests/browser/import.mjs image.png [x1 y1 x2 y2 metres]");
 const baseURL = process.env.ARCHIGEN_URL ?? "http://127.0.0.1:8000";
+const economic = process.env.ARCHIGEN_TEST_ECONOMIC === "1";
 const output = process.env.ARCHIGEN_IMPORT_ARTIFACT_DIR ?? ".local-review/screenshots";
 await mkdir(output, {recursive: true});
 const browser = await chromium.launch({headless: true,
@@ -20,6 +21,12 @@ async function checkImport() {
   page.on("pageerror", error => errorLogs.push(error.message));
   await page.goto("/?exemple=simple");
   await page.waitForSelector('#view3d[data-state="ready"]');
+  if (economic) {
+    await page.selectOption("#reg-profile", "MA_HABITAT_ECONOMIQUE");
+    await page.fill("#reg-designation", "Désignation de zone simulée pour le test");
+    await page.fill("#reg-coast", "40");
+    await page.fill("#reg-coast-source", "Distance du scénario de test");
+  }
   const original = await page.locator("#plan-json").inputValue();
   await page.locator("#img-file").setInputFiles(image);
   await page.locator("#img-stage").waitFor({state: "visible"});
@@ -179,6 +186,22 @@ async function checkImport() {
   await page.click("#img-export");
   const download = await downloadPromise;
   assert.deepEqual(JSON.parse(await readFile(await download.path(), "utf8")), result.plan);
+  if (economic) {
+    assert.equal(result.regulation.profile, "MA_HABITAT_ECONOMIQUE");
+    assert.ok(result.regulation.missing_information.some(item => item.rule_id === "ECO-HEIGHT"));
+    await page.locator("#compliance-evidence > summary").click();
+    const space = page.locator(".compliance-space-proof").first();
+    await space.locator("summary").click();
+    await space.getByLabel("Usage vérifié").selectOption("habitable");
+    await space.getByLabel("Hauteur libre mesurée (m)").fill("2.5");
+    await space.getByLabel("Source des preuves").fill("Mesure simulée pour le test");
+    const evaluation = page.waitForResponse(res => res.url().endsWith("/api/plan/compliance"));
+    await page.click("#compliance-reevaluate");
+    const checked = await (await evaluation).json();
+    assert.ok(checked.regulation.recommended_corrections.some(item =>
+      item.rule_id === "ECO-HEIGHT" && item.measured_value === 2.5 && item.required_value === 2.8));
+    assert.deepEqual(JSON.parse(await page.locator("#plan-json").inputValue()), result.plan);
+  }
   if (process.env.ARCHIGEN_SPACE_COUNT) {
     const count = Number(process.env.ARCHIGEN_SPACE_COUNT);
     const spaces = result.plan.import_metadata.spaces;

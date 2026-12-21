@@ -41,3 +41,14 @@ def generate_plan(text: str) -> dict:
         return plan_from_requirements(requirements, notes)
     except PlanningError as e:
         raise ModuleUnavailable(f"Génération impossible : {e}") from e
+
+
+def generate_regulated_plan(text, context):
+    """Point d'entrée opt-in partageant le producteur de programme existant."""
+    from .regulatory import plan_economic
+
+    try:
+        requirements, notes = extract_with_notes(text, regulatory=True)
+    except ExtractionError as exc:
+        raise ModuleUnavailable(f"Extraction NLP indisponible : {exc}") from exc
+    return plan_economic(requirements, context, notes)

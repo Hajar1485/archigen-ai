@@ -10,11 +10,16 @@ from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
+from architectural_compliance import Context, Finding, Status, evaluate
+from architectural_compliance.pdf_report import ReportRequest, render_pdf
+from architectural_compliance.workflow import (
+    ECONOMIC_SCOPE, GenerationContext, Regulation, RegulatoryInfeasible, Selection, economic_context,
+)
 from common.geometry_validation import validate_geometry
 from common.schema import Plan
 from plan_import import import_plan as import_cubicasa
@@ -185,13 +190,60 @@ def module_result(fn, source: str, *args, **kwargs):
 
 class GenerateRequest(BaseModel):
     text: str = Field(min_length=3, max_length=4000)
+    regulatory_profile: Selection | None = None
+    regulatory_context: GenerationContext | None = None
 
 
 @app.post("/api/plan/generate")
 def plan_generate(req: GenerateRequest):
     """Texte -> plan 2D (module Personne 1)."""
+    if req.regulatory_profile == Selection.ECONOMIC:
+        context = req.regulatory_context or GenerationContext()
+        if not context.applicability_reference:
+            return error(422, "regulatory_context_required",
+                         "Indiquez la référence de l’acte désignant la zone d’habitat économique.",
+                         regulation=Regulation(scope_limits=[ECONOMIC_SCOPE]).model_dump(mode="json"))
+        fn = modules.load("planner", entrypoint="generate_regulated_plan")
+        started = time.perf_counter()
+        try:
+            draft = fn(req.text, context)
+        except RegulatoryInfeasible as exc:
+            return error(422, exc.code, str(exc), alternatives=exc.alternatives,
+                         regulation=exc.regulation.model_dump(mode="json"))
+        result = module_result(lambda: draft.plan, "generated")
+        if isinstance(result, dict):
+            result["seconds"] = round(time.perf_counter() - started, 3)
+            result["regulation"] = draft.regulation.model_dump(mode="json")
+        return result
     fn = modules.load("planner")
-    return module_result(fn, "generated", req.text)
+    return _selected_profile(module_result(fn, "generated", req.text), req.regulatory_profile)
+
+
+def _selected_profile(result, profile: Selection | None, context: Context | None = None):
+    if not isinstance(result, dict) or profile is None:
+        return result
+    regulation = Regulation(profile=profile)
+    if profile == Selection.ECONOMIC:
+        context = economic_context(context)
+        regulation.applicability_reference = context.applicability_reference
+        regulation.principal_space_id = context.principal_space_id
+        regulation.scope_limits = [ECONOMIC_SCOPE]
+        # Un aperçu n'offre pas encore de géométrie canonique à contrôler.
+        if "plan" in result or result.get("status") == "calibration_required":
+            regulation.record(evaluate(result.get("plan", result), context))
+        else:
+            regulation.missing_information.append(Finding(
+                rule_id="PLAN-IMPORT-PREVIEW", status=Status.NOT_VERIFIABLE,
+                element_id="plan", element_kind="plan",
+                explanation="L’aperçu ne contient pas encore de plan canonique exploitable.",
+                recommended_correction="Terminer la calibration et traiter les diagnostics du parcours d’import.",
+            ))
+    result["regulation"] = regulation.model_dump(mode="json")
+    return result
+
+
+def _import_module_result(fn, data, length, profile, context, **kwargs):
+    return _selected_profile(module_result(fn, "imported", data, length, **kwargs), profile, context)
 
 
 @app.post("/api/plan/import")
@@ -204,6 +256,8 @@ async def plan_import(
     y2: float | None = Form(None, ge=0, allow_inf_nan=False),
     corrections: str | None = Form(None, max_length=MAX_EDITS * 256),
     mode: Literal["auto", "bands", "cnn", "trace"] = Form("auto"),
+    regulatory_profile: Selection | None = Form(None),
+    regulatory_context: str | None = Form(None, max_length=100_000),
 ):
     """Image de plan -> JSON commun (module Personne 2)."""
     if image.content_type not in {"image/png", "image/jpeg"}:
@@ -211,6 +265,12 @@ async def plan_import(
     data = await image.read(MAX_IMAGE_BYTES + 1)
     if not data or len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(413, "Image vide ou supérieure à 15 Mo.")
+    try:
+        context = (Context.model_validate_json(regulatory_context)
+                   if regulatory_profile == Selection.ECONOMIC and regulatory_context is not None else None)
+    except ValidationError as exc:
+        return error(422, "invalid_regulatory_context", "Contexte réglementaire de l’import invalide.",
+                     details=exc.errors(include_input=False, include_context=False))
     fn = modules.load("plan_import")
     coordinates = (x1, y1, x2, y2)
     if any(p is not None for p in coordinates) and (
@@ -223,7 +283,7 @@ async def plan_import(
             return error(422, "unsupported_correction", "Ce producteur ne prend pas en charge les corrections.")
         if points is not None:
             return error(422, "unsupported_calibration", "Ce producteur externe accepte uniquement la longueur de référence.")
-        return await run_in_threadpool(module_result, fn, "imported", data, known_dimension_m)
+        return await run_in_threadpool(_import_module_result, fn, data, known_dimension_m, regulatory_profile, context)
 
     from plan_import.conversion import Preview
 
@@ -233,16 +293,45 @@ async def plan_import(
     except ValidationError:
         return error(422, "invalid_correction", f"Corrections d’image invalides ({MAX_EDITS} au maximum).")
     try:
-        return await run_in_threadpool(module_result, fn, "imported", data, known_dimension_m,
+        return await run_in_threadpool(_import_module_result, fn, data, known_dimension_m, regulatory_profile, context,
                                        points=points, include_analysis=True, corrections=edits, mode=mode)
     except Preview as exc:
-        return {"status": exc.status, "analysis": exc.analysis.model_dump(mode="json"), "review": exc.review,
-                "seconds": round(time.perf_counter() - started, 3)}
+        result = {"status": exc.status, "analysis": exc.analysis.model_dump(mode="json"), "review": exc.review,
+                  "seconds": round(time.perf_counter() - started, 3)}
+        return _selected_profile(result, regulatory_profile, context)
     except CorrectionError as exc:
         return error(422, "invalid_correction", str(exc))
     except WorkerError as exc:
         status = 422 if exc.code == "invalid_image" else 503
         return error(status, exc.code, str(exc))
+
+
+class EvaluateImportRequest(BaseModel):
+    plan: Plan
+    regulatory_profile: Selection
+    regulatory_context: Context | None = None
+
+
+@app.post("/api/plan/compliance")
+def plan_compliance(req: EvaluateImportRequest):
+    """Réévalue un plan importé et calibré à partir des preuves révisées."""
+    if req.plan.source != "imported":
+        return error(422, "imported_plan_required", "Utilisez un plan importé et calibré pour cette évaluation.")
+    geometry = validate_geometry(req.plan)
+    if geometry.errors:
+        return geometry_error(geometry.errors)
+    evaluated = _selected_profile({"plan": req.plan}, req.regulatory_profile, req.regulatory_context)
+    return {"regulation": evaluated["regulation"]}
+
+
+@app.post("/api/plan/compliance/report")
+def compliance_report(req: ReportRequest):
+    if req.regulation.profile == Selection.NONE:
+        return error(422, "regulatory_report_required", "Choisissez un profil réglementaire avant d’exporter un rapport.")
+    return Response(render_pdf(req), media_type="application/pdf", headers={
+        "Content-Disposition": 'attachment; filename="archigen-rapport-conformite.pdf"',
+        "Cache-Control": "no-store",
+    })
 
 
 # Doit rester en dernier pour ne pas masquer /api.

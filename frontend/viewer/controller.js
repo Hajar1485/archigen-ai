@@ -7,7 +7,7 @@ export function connectViewer(root) {
   const roomInfo = root.querySelector("[data-room]");
   const controls = root.querySelector("fieldset");
   const signal = new AbortController();
-  let scene, latest, revision = 0;
+  let scene, latest, revision = 0, highlights = [];
   const stats=root.querySelector("[data-stats]");
   const note=root.querySelector("[data-provenance]");
   const state = { exterior:true, interior:true, floors:true, grid:true, cut:false,
@@ -56,6 +56,7 @@ export function connectViewer(root) {
           " appels de dessin · "+metrics.geometries+" géométries GPU · "+metrics.textures+" textures";
       };
       scene.load(geometry,state);
+      scene.setComplianceHighlights(highlights);
       updateNotes();
       root.dataset.state = "ready";
       message.textContent = geometry.walls.length ? "" : "Ce plan décrit uniquement les sols. Aucun mur fourni.";
@@ -68,6 +69,10 @@ export function connectViewer(root) {
     }
   }
   document.addEventListener("plan-changed", e => load(e.detail), {signal:signal.signal});
+  document.addEventListener("compliance-highlight", e => {
+    highlights = e.detail;
+    scene?.setComplianceHighlights(highlights);
+  }, {signal:signal.signal});
   root.addEventListener("click",e => {
     if (e.target.closest("[data-retry]")) load(latest);
     const preset = e.target.closest("[data-view]")?.dataset.view;
