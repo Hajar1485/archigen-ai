@@ -41,13 +41,37 @@ export function buildEnvironment(plan) {
     for(const curb of curbs) surface(curb,z+.018,.15,paving);
     for(const gap of fill(layout.curb,curbs)) surface(gap,z-.03,.12,paving);
     const axis=vertical?"y":"x", size=vertical?"h":"w";
-    const paint=mat(null,"tile");
-    for(let i=1;i+1.4<road[size] && i<256;i+=4) {
-      const stripe=vertical?{x:road.x+road.w/2,y:road.y+i,w:.09,h:1.4}:{x:road.x+i,y:road.y+road.h/2,w:1.4,h:.09};
-      surface(stripe,z-.078,.002,paint);
+    // Keep the stripe pattern in metres across all three sections of road.
+    const samples = new Uint8Array(80 * 4).fill(255);
+    for (let i = 0; i < 80; i++) samples[4*i+3] = i >= 20 && i < 48 ? 255 : 0;
+    const stripe = new THREE.DataTexture(samples, 1, 80);
+    stripe.wrapT = THREE.RepeatWrapping;
+    stripe.magFilter = THREE.LinearFilter;
+    stripe.minFilter = THREE.LinearMipmapLinearFilter;
+    stripe.generateMipmaps = true;
+    stripe.needsUpdate = true;
+    const paint = new THREE.MeshStandardMaterial({
+      map: stripe, color: 0xe2dfd0, roughness: .93, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1
+    });
+    function markRoad(start, length, group) {
+      const geometry = new THREE.PlaneGeometry(.09, length);
+      const uv = geometry.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setY(i, (start + uv.getY(i)*length)/4);
+      geometry.rotateX(-Math.PI/2);
+      if (!vertical) geometry.rotateY(-Math.PI/2);
+      const marking = new THREE.Mesh(geometry, paint);
+      const mid = start + length/2;
+      marking.position.set(road.x + (vertical ? road.w/2 : mid), z-.08,
+        -road.y - (vertical ? mid : road.h/2));
+      marking.receiveShadow = true;
+      group.add(marking);
     }
+    markRoad(0, road[size], root);
     // Continue the streetscape beyond the illustrative parcel in realistic mode.
     const reach=Math.max(plot.w,plot.h,20)*48;
+    markRoad(-reach, reach, context);
+    markRoad(road[size], reach, context);
     const field={x:plot.x-reach,y:plot.y-reach,w:plot.w+2*reach,h:plot.h+2*reach};
     const strips=[road,sidewalk,layout.curb];
     for(const part of fill(field,[plot,...strips.map(r=>({...r,[axis]:field[axis],[size]:field[size]}))])) surface(part,z,.14,grass,context);
