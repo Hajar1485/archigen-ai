@@ -63,6 +63,17 @@ try {
   // V2. Une pièce sélectionnée garde sa surface lorsque le paysage est affiché.
   await load("v2",6);
   const layer = key=>viewer.locator('[data-layer="'+key+'"]');
+  const canonical = await page.inputValue("#plan-json");
+  await changed(()=>viewer.locator('[data-mode="realistic"]').click());
+  assert.equal(await layer("roof").isChecked(),true);
+  assert.equal(await layer("environment").isChecked(),true);
+  await changed(()=>layer("boundary").check());
+  await changed(()=>viewer.locator('[data-view="inside"]').click());
+  await layer("boundary").uncheck();
+  await viewer.locator('[data-mode="architectural"]').click();
+  assert.equal(await layer("environment").isChecked(),false);
+  assert.equal(await layer("grid").isChecked(),true);
+  assert.equal(await page.inputValue("#plan-json"),canonical);
   await layer("details").uncheck();
   await shot("v2-1-structure");
   await changed(()=>layer("details").check());

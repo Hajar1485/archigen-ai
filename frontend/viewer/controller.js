@@ -11,10 +11,13 @@ export function connectViewer(root) {
   const stats=root.querySelector("[data-stats]");
   const note=root.querySelector("[data-provenance]");
   const state = { exterior:true, interior:true, floors:true, grid:true, cut:false,
-    environment:false, roof:false, details:true, furniture:true, wire:false, axes:false, stats:false };
+    environment:false, realistic:false, boundary:false, roof:false, details:true, furniture:true, wire:false, axes:false, stats:false };
   function updateNotes() {
+    root.querySelector('[data-layer="boundary"]').disabled=!state.environment;
     const notes=[];
-    if(state.environment) notes.push("Paysage illustratif · implantation selon le terrain fourni ou estimé.");
+    if(state.environment) notes.push(scene.environment.layout.illustrativeExtent
+      ? "Abords et limites illustratifs, sans valeur cadastrale."
+      : "Paysage illustratif sur l’emprise du terrain fourni.");
     if(state.details) notes.push("Menuiseries et finitions du plan ou de présentation.");
     if(state.roof && !scene.roof.warning) {
       const source=scene.plan.design.roof?.provenance??"assumed";
@@ -75,6 +78,19 @@ export function connectViewer(root) {
   }, {signal:signal.signal});
   root.addEventListener("click",e => {
     if (e.target.closest("[data-retry]")) load(latest);
+    const mode=e.target.closest("[data-mode]")?.dataset.mode;
+    if(scene && mode) {
+      state.realistic=mode==="realistic";
+      const layers={environment:state.realistic,roof:state.realistic,grid:!state.realistic,cut:false};
+      for (const [key,value] of Object.entries(layers)) {
+        state[key]=value;
+        root.querySelector('[data-layer="'+key+'"]').checked=value;
+      }
+      for (const button of root.querySelectorAll("[data-mode]")) button.setAttribute("aria-pressed",String(button.dataset.mode===mode));
+      scene.display(state);
+      scene.view("iso");
+      updateNotes();
+    }
     const preset = e.target.closest("[data-view]")?.dataset.view;
     if (scene && preset) {
       if(preset==="parcel" && !state.environment) {

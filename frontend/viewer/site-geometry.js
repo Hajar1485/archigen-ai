@@ -99,9 +99,10 @@ export function randomSequence(seed) {
 export function siteLayout(plan) {
   const design = plan.design.site ?? {},
     building = houseBounds(plan);
-  const plot =
-    design.boundary ??
-    (plan.site ? { x: 0, y: 0, w: plan.site.width, h: plan.site.depth } : expand(building, 3.5));
+  const envelope = plan.site && { x: 0, y: 0, w: plan.site.width, h: plan.site.depth };
+  const marginSize = Math.max(3.5, Math.min(8, .26*Math.max(building.w,building.h)));
+  const useEnvelope = envelope && contains(envelope, building);
+  const plot = design.boundary ?? (useEnvelope ? envelope : expand(building, marginSize));
   const margin = plan.design.roof?.overhang ?? 0.3;
   const exclusion = expand(building, margin + 0.15);
   const paths = [],
@@ -125,8 +126,8 @@ export function siteLayout(plan) {
         const end = side === "south" ? plot.y : plot.y + plot.h;
         path = { x: x - width / 2, y: Math.min(face, end), w: width, h: Math.abs(end - face) };
       } else continue;
-      edge ??= side;
       if (contains(plot, path) && !overlaps(building, path) && path.w * path.h > 0) {
+        edge ??= side;
         reservations.push(path);
         if (side === edge) paths.push(path);
       }
@@ -165,7 +166,13 @@ export function siteLayout(plan) {
       });
     }
   }
-  const gardens = (design.gardens ?? []).filter(
+  // Where no bed was specified, try two modest border beds away from the door.
+  const border = Math.min(1.6, plot.w*.15, plot.h*.15);
+  const suggestions = [
+    {x:plot.x+.35, y:plot.y+plot.h-border-.35, w:plot.w*.45, h:border},
+    {x:plot.x+plot.w-border-.35, y:plot.y+.35, w:border, h:plot.h*.4}
+  ];
+  const gardens = (design.gardens ?? suggestions).filter(
     (r) => contains(plot, r) && ![exclusion, ...reservations].some((b) => overlaps(b, r))
   );
   const plants = [],
@@ -187,7 +194,7 @@ export function siteLayout(plan) {
   for (const p of design.plants ?? []) plant(p, plot);
   const rand = randomSequence(design.seed ?? 73);
   for (let i = 0; i < 200 && plants.length < Math.min(20, Math.ceil((plot.w * plot.h) / 24)); i++) {
-    const zone = gardens.length ? gardens[i % gardens.length] : plot;
+    const zone = gardens.length && (design.gardens || i%3===0) ? gardens[i % gardens.length] : plot;
     const kind = i % 3 === 0 ? "shrub" : i % 3 === 1 ? "conifer" : "tree";
     const radius = (kind === "shrub" ? 0.28 : 0.65) + rand() * 0.55;
     plant(
@@ -205,9 +212,11 @@ export function siteLayout(plan) {
   const streetClear = ![road, sidewalk, curb].some((r) => overlaps(r, building));
   return {
     plot,
+    illustrativeExtent: !design.boundary && !useEnvelope,
     building,
     exclusion,
     paths,
+    reservations,
     road,
     sidewalk,
     curb,
@@ -218,6 +227,6 @@ export function siteLayout(plan) {
     gardens,
     plants,
     objects,
-    elevation: design.elevation ?? -0.08
+    elevation: design.elevation ?? -0.012
   };
 }

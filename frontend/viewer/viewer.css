@@ -18,6 +18,7 @@
 .viewer-buttons,.viewer-layers { display:flex; flex-wrap:wrap; align-items:center; gap:5px 12px; }
 .viewer-buttons { gap:4px; }
 .viewer-buttons button { background:#edf2ee; color:#314d44; margin:0; font-size:13px; padding:6px 10px; }
+.viewer-buttons button[aria-pressed="true"] { background:#34584d; color:white; }
 .viewer-buttons button:focus-visible, .viewer-buttons button:hover { background:#dce8df; }
 .viewer-layers label { margin:0; font-weight:500; font-size:13px; display:inline-flex; align-items:center; gap:4px; }
 .viewer-layers input { accent-color:#406858; }

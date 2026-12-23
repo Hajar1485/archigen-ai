@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { boxOnWall } from "./geometry.js";
+import { boxOnWall, solidBands } from "./geometry.js";
 import { boxFactory, palette } from "./materials.js";
 import { overlaps } from "./site-geometry.js";
 
@@ -11,6 +11,20 @@ export function buildDetails(plan, cap) {
   for (const k of ["exterior", "interior", "furniture"]) {
     parts[k] = new THREE.Group();
     root.add(parts[k]);
+  }
+  // A shallow base finish follows only outward faces with an identifiable room side.
+  for (const w of plan.walls.filter(w=>w.exterior)) {
+    const room = plan.floors.find(r=>w.adjacent_room_ids?.includes(r.id));
+    if (!room) continue;
+    const outward = Math.sign((w.x1-room.position[0])*w.uy + (-w.y1-room.position[2])*w.ux);
+    if (!outward) continue;
+    for (const band of solidBands(w.start,w.end,Math.min(.20,cap),w.openings)) {
+      const s = boxOnWall(w,band.a,band.b,band.bottom,band.top,.018);
+      const offset = outward*(w.thickness/2+.009);
+      s.position[0] += offset*w.uy;
+      s.position[2] += offset*w.ux;
+      box(parts.exterior,s.position,s.size,mat(null,"concrete"),s.angle).userData={wallId:w.id};
+    }
   }
   const obstacles = [];
   for (const w of plan.walls)
@@ -29,7 +43,7 @@ export function buildDetails(plan, cap) {
           h: Math.abs(w.uy) * o.width + Math.abs(w.ux) * 1.5
         });
       }
-      if (o.kind === "opening" || low >= cap) continue;
+      if (low >= cap) continue;
       const spec = (isDoor ? plan.design.doors : plan.design.windows)?.[o.id] ?? {};
       const trim = spec.frame_width ?? Math.min(0.045, o.width / 5, o.height / 5);
       const depth = Math.min(spec.frame_depth ?? 0.07, w.thickness);
@@ -44,6 +58,10 @@ export function buildDetails(plan, cap) {
         m.userData = { openingId: o.id, wallId: w.id };
         return m;
       }
+      if (o.kind !== "window" && low === 0) {
+        piece(a, b, -.016, .002, w.thickness, mat(null,"concrete"));
+      }
+      if (o.kind === "opening") continue;
       const frame = mat(spec.frame_material, isDoor ? "wood" : "metal");
       piece(a, a + trim, low, high, depth, frame);
       piece(b - trim, b, low, high, depth, frame);
@@ -51,20 +69,26 @@ export function buildDetails(plan, cap) {
       if (isDoor) {
         const thickness = Math.min(spec.leaf_thickness ?? 0.04, w.thickness);
         piece(a + trim, b - trim, low + 0.008, high - trim, thickness, mat(spec.leaf_material, "wood"));
+        if (w.exterior && !spec.leaf_material) {
+          for (const side of [-1,1]) for (const fraction of [.25,.5,.75]) {
+            const at=low+o.height*fraction;
+            piece(a+trim,b-trim,at,at+.006,.002,mat(null,"metal"),side*(thickness/2+.001));
+          }
+        }
         const latch = spec.hinge === "end" ? a + 2 * trim : b - 2 * trim;
         const length = Math.min(0.1, (o.width - 2 * trim) / 4);
         const h = low + Math.min(0.98, o.height * 0.55);
-        piece(
+        for (const side of [-1, 1]) piece(
           Math.max(a + trim, latch - length),
           Math.min(b - trim, latch + length),
           h,
           h + (spec.operation === "sliding" ? 0.1 : 0.025),
           0.018,
           mat(null, "metal"),
-          thickness / 2 + 0.009
+          side * (thickness / 2 + 0.009)
         );
       } else {
-        piece(a + trim, b - trim, low, low + trim, depth, frame);
+        piece(a + trim, b - trim, low, low + trim, w.exterior ? w.thickness + .05 : depth, frame);
         const glass = piece(
           a + trim,
           b - trim,

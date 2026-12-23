@@ -55,6 +55,9 @@
       </div>
       <fieldset class="viewer-controls" disabled><legend>Affichage de la maquette</legend>
         <div class="viewer-buttons">
+          <button type="button" data-mode="architectural" aria-pressed="true">Architectural</button>
+          <button type="button" data-mode="realistic" aria-pressed="false">Réaliste</button>
+          <button type="button" data-view="inside">Vue intérieure</button>
           <button type="button" data-view="iso">Vue maison</button>
           <button type="button" data-view="parcel">Vue parcelle</button>
           <button type="button" data-view="top">Vue de dessus</button>
@@ -68,6 +71,7 @@
           <label><input type="checkbox" data-layer="furniture" checked> Mobilier</label>
           <label><input type="checkbox" data-layer="roof"> Toiture</label>
           <label><input type="checkbox" data-layer="environment"> Environnement</label>
+          <label><input type="checkbox" data-layer="boundary" disabled> Muret illustratif</label>
           <label><input type="checkbox" data-layer="grid" checked> Grille</label>
           <label><input type="checkbox" data-layer="cut"> Vue en coupe</label>
         </div>

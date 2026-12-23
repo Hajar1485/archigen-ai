@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { buildModel, disposeTree } from "./model.js";
 import { frameBounds } from "./camera.js";
+import { daylightSky } from "./daylight.js";
 import { buildRoof } from "./roof.js";
 import { buildEnvironment } from "./environment.js";
 
@@ -25,15 +26,18 @@ export class PlanScene {
     renderer.domElement.setAttribute("aria-label", "Maquette 3D interactive du plan");
     host.append(renderer.domElement);
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xe6ebe9);
+    this.studio = new THREE.Color(0xe6ebe9);
+    this.sky = daylightSky();
+    this.scene.background = this.studio;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(37, 1, 0.02, 500);
     this.controls = new OrbitControls(this.camera, renderer.domElement);
     this.controls.maxPolarAngle = Math.PI / 2 - 0.035;
     this.controls.addEventListener("change", () => this.invalidate());
-    this.scene.add(new THREE.HemisphereLight(0xf3f7ff, 0xcdbfac, 1.65));
-    this.sun = new THREE.DirectionalLight(0xfff4df, 2.85);
+    this.scene.add(new THREE.HemisphereLight(0xf3f7ff, 0xc1b39c, 1.05));
+    this.sun = new THREE.DirectionalLight(0xffedd5, 2.5);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.normalBias = 0.012;
     this.scene.add(this.sun, this.sun.target);
     this.abort = new AbortController();
@@ -107,7 +111,10 @@ export class PlanScene {
     this.environment=buildEnvironment(plan);
     this.roof=buildRoof(plan);
     this.scene.add(this.environment.root,this.roof.root);
-    this.parcelBounds=new THREE.Box3().setFromObject(this.environment.root).union(this.bounds);
+    this.parcelBounds=this.bounds.clone();
+    for (const layer of this.environment.root.children) {
+      if (layer !== this.environment.context) this.parcelBounds.expandByObject(layer);
+    }
     if(!this.roof.warning) this.parcelBounds.expandByObject(this.roof.root);
     const center = this.bounds.getCenter(new THREE.Vector3());
     const span = Math.max(1, this.bounds.getSize(new THREE.Vector3()).length());
@@ -125,7 +132,7 @@ export class PlanScene {
     this.ground=ground;
     this.scene.add(this.reference);
     this.sun.target.position.copy(center);
-    this.sun.position.copy(center).add(new THREE.Vector3(-0.6,1.5,0.7).multiplyScalar(span));
+    this.sun.position.copy(center).add(new THREE.Vector3(-.92,1.25,.55).multiplyScalar(span));
     Object.assign(this.sun.shadow.camera,{left:-span,right:span,top:span,bottom:-span,near:0.02,far:span*5});
     this.sun.shadow.camera.updateProjectionMatrix();
     this.camera.near = Math.max(0.002,span/4000);
@@ -152,7 +159,15 @@ export class PlanScene {
     details.parts.exterior.visible=state.exterior;
     details.parts.interior.visible=state.interior;
     details.parts.furniture.visible=state.furniture && state.floors;
+    this.realistic=state.realistic;
+    this.environment.context.visible=state.realistic;
+    this.environment.boundary.visible=state.boundary;
     this.environment.root.visible=state.environment;
+    this.scene.background=state.realistic ? this.sky : this.studio;
+    this.scene.environment=state.realistic ? this.sky : null;
+    this.scene.environmentIntensity=.38;
+    const span=Math.max(this.environment.layout.plot.w,this.environment.layout.plot.h,12);
+    this.scene.fog=state.realistic ? new THREE.Fog(0xd4daca,span*1.55,span*5) : null;
     this.roof.root.visible=state.roof && !this.roof.warning;
     this.axes.visible=state.axes;
     this.grid.visible=state.grid;
@@ -207,7 +222,20 @@ export class PlanScene {
     const box=preset==="parcel"?this.parcelBounds:this.bounds.clone();
     if(preset!=="parcel" && this.roof.root.visible) box.expandByObject(this.roof.root);
     const directions={west:[-1,.86,.7],east:[1,.86,-.7],north:[-.7,.86,-1],south:[.7,.86,1]};
-    const eye=preset==="parcel"?directions[this.environment.layout.edge]:undefined;
+    if (preset==="inside") {
+      const room=this.plan.floors.reduce((a,b)=>a.area>b.area?a:b);
+      const [x,,z]=room.position, [w,,d]=room.size;
+      const h=Math.min(1.55,this.plan.height*.6);
+      this.controls.minDistance=.01;
+      this.camera.position.set(x-w*.32,h,z+d*.32);
+      this.controls.target.set(x+w*.22,h-.10,z-d*.22);
+      this.controls.update();
+      this.invalidate();
+      return;
+    }
+    this.controls.minDistance=Math.max(.05,this.bounds.getSize(new THREE.Vector3()).length()*.05);
+    const eye=preset==="parcel" || this.realistic ? [...directions[this.environment.layout.edge]] : undefined;
+    if(eye && this.realistic) eye[1]=preset==="parcel" ? .72 : .33;
     const fit = frameBounds(box,this.camera.aspect,this.camera.fov,preset === "top",eye);
     this.camera.position.copy(fit.position);
     this.controls.target.copy(fit.center);
@@ -227,6 +255,9 @@ export class PlanScene {
     if(this.roof) disposeTree(this.roof.root);
     if (this.model) disposeTree(this.model.root);
     if (this.reference) disposeTree(this.reference);
+    this.scene.environment = null;
+    this.scene.background = null;
+    this.sky.dispose();
     this.sun.shadow.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

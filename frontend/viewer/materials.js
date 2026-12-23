@@ -21,6 +21,12 @@ function pattern(kind, repeat) {
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       let v = 243 - random() * (kind === "grass" || kind === "asphalt" ? 48 : 12);
+      const wave = Math.PI * 2 / size;
+      if (kind === "grass" || kind === "soil") {
+        v -= 2 * (1 + Math.sin(x*wave*2 + Math.cos(y*wave*3))) + random()*12;
+      }
+      if (kind === "concrete" && (x < 1 || y < 1)) v -= 28;
+      if (kind === "slate") v -= 8 * (1 + Math.cos(x*wave*8));
       if (kind === "wood")
         v -= 10 * (1 + Math.sin(x * 0.49 + Math.sin((y * Math.PI) / 64) * 2)) + (x % 32 === 0 ? 35 : 0);
       if (kind === "slate" || kind === "tile") {
@@ -46,15 +52,21 @@ export function palette(catalog = {}) {
     if (!cache.has(key)) {
       const item = catalog[id] ?? {},
         kind = item.kind ?? fallback;
-      const m = new THREE.MeshStandardMaterial({
+      const m = new (glass ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial)({
         color: item.color ?? defaults[kind],
         roughness: item.roughness ?? (glass ? 0.18 : 0.85),
         metalness: kind === "metal" ? 0.32 : 0,
         transparent: glass,
         opacity: glass ? 0.33 : 1,
+        ...(glass ? { clearcoat: 1, clearcoatRoughness: .08, envMapIntensity: 1.25 } : {}),
         depthWrite: !glass
       });
-      if (!glass) m.map = pattern(item.texture ?? kind, item.repeat_m ?? 1);
+      if (!glass) {
+        m.map = pattern(item.texture ?? kind, item.repeat_m ?? 1);
+        m.bumpMap = m.map;
+        m.bumpScale = kind === "slate" ? .025 : .009;
+        m.map.anisotropy = 4;
+      }
       cache.set(key, m);
     }
     return cache.get(key);

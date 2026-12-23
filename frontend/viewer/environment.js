@@ -1,109 +1,87 @@
 import * as THREE from "three";
 import { boxFactory, palette } from "./materials.js";
-import { siteLayout } from "./site-geometry.js";
+import { siteLayout, overlaps, randomSequence } from "./site-geometry.js";
+import { buildPlanting } from "./planting.js";
+
+// Cut a rectangular surface into disjoint strips around the opening.
+function subtract(r, hole) {
+  if (!overlaps(r,hole)) return [r];
+  const x=Math.max(r.x,hole.x), y=Math.max(r.y,hole.y);
+  const right=Math.min(r.x+r.w,hole.x+hole.w), end=Math.min(r.y+r.h,hole.y+hole.h);
+  return [
+    {x:r.x,y:r.y,w:x-r.x,h:r.h}, {x:right,y:r.y,w:r.x+r.w-right,h:r.h},
+    {x,y:r.y,w:right-x,h:y-r.y}, {x,y:end,w:right-x,h:r.y+r.h-end}
+  ].filter(part=>part.w>1e-6 && part.h>1e-6);
+}
 
 export function buildEnvironment(plan) {
-  const layout = siteLayout(plan),
-    cfg = plan.design.site ?? {};
-  const root = new THREE.Group(),
-    box = boxFactory(),
-    mat = palette(plan.design.materials);
-  const z = layout.elevation;
-  function surface(r, top, depth, material) {
-    return box(root, [r.x + r.w / 2, top - depth / 2, -r.y - r.h / 2], [r.w, depth, r.h], material);
+  const layout=siteLayout(plan), cfg=plan.design.site ?? {};
+  const {plot,road,sidewalk,curbs,paths,gardens,vertical,streetClear,elevation:z}=layout;
+  const root=new THREE.Group(), context=new THREE.Group(), boundary=new THREE.Group();
+  const box=boxFactory(), mat=palette(plan.design.materials);
+  const grass=mat(cfg.terrain_material,"grass"), paving=mat(cfg.paving_material,"concrete");
+  function surface(r, top, depth, material, group=root) {
+    const mesh = box(group,[r.x+r.w/2,top-depth/2,-r.y-r.h/2],[r.w,depth,r.h],material);
+    mesh.castShadow = top > z+.025;
+    return mesh;
   }
-  surface(layout.plot, z, 0.14, mat(cfg.terrain_material, "grass"));
-  if (layout.streetClear) {
-    surface(layout.road, z - 0.08, 0.08, mat(cfg.street_material, "asphalt"));
-    surface(layout.sidewalk, z + 0.012, 0.12, mat(cfg.paving_material, "concrete"));
-    for (const curb of layout.curbs) surface(curb, z + 0.018, 0.15, mat(null, "concrete"));
+  const fill=(r,holes)=>holes.reduce((parts,h)=>parts.flatMap(p=>subtract(p,h)),[r]);
+  const exclusions=[...paths,...gardens];
+  // The ground reaches the wall foot. Explicit raised sites leave the house clear.
+  if(z>=0) exclusions.push(layout.building);
+  if (z < 0) for (const w of plan.walls.filter(w=>w.exterior)) {
+    const mid=(w.start+w.end)/2;
+    box(root,[w.x1+mid*w.ux,z/2,-w.y1-mid*w.uy],[w.end-w.start,-z,w.thickness],mat(null,"concrete"),w.angle);
   }
-  for (const path of layout.paths)
-    surface(
-      path,
-      z + 0.014,
-      0.035,
-      mat(cfg.paving_material, cfg.access_kind === "driveway" ? "concrete" : "tile")
-    );
-  for (const garden of layout.gardens) {
-    // Terre végétale et bordure basse rendent lisibles les plates-bandes.
-    surface(garden, z + 0.025, 0.035, mat(null, "wood"));
-    if (garden.w > 0.12 && garden.h > 0.12)
-      surface(
-        { ...garden, x: garden.x + 0.05, y: garden.y + 0.05, w: garden.w - 0.1, h: garden.h - 0.1 },
-        z + 0.03,
-        0.022,
-        mat(null, "soil")
-      );
-  }
-  const road = layout.road;
-  const stripe =
-    layout.streetClear && (layout.vertical ? road.h : road.w) > 2.4
-      ? new THREE.MeshStandardMaterial({ color: 0xe5deba })
-      : null;
-  const length = layout.vertical ? road.h : road.w;
-  for (let i = 1, n = 0; stripe && i + 1.4 < length && n < 64; i += 4, n++) {
-    const r = layout.vertical
-      ? { x: road.x + road.w / 2, y: road.y + i, w: 0.09, h: 1.4 }
-      : { x: road.x + i, y: road.y + road.h / 2, w: 1.4, h: 0.09 };
-    surface(r, z - 0.075, 0.008, stripe);
-  }
-
-  for (const o of layout.objects) {
-    surface(o, z + 0.45, 0.09, mat(null, "wood"));
-    for (const fraction of [0.15, 0.75])
-      surface({ ...o, x: o.x + fraction * o.w, w: o.w * 0.1 }, z + 0.36, 0.36, mat(null, "metal"));
-  }
-  const trees = layout.plants.filter((p) => p.kind !== "shrub");
-  function batch(items, shape, color, pose) {
-    if (!items.length) {
-      shape.dispose();
-      return;
+  for(const part of fill(plot,exclusions)) surface(part,z,.14,grass);
+  const asphalt=mat(cfg.street_material,"asphalt");
+  if(streetClear) {
+    surface(road,z-.08,.12,asphalt);
+    surface(sidewalk,z+.012,.12,paving);
+    for(const curb of curbs) surface(curb,z+.018,.15,paving);
+    for(const gap of fill(layout.curb,curbs)) surface(gap,z-.03,.12,paving);
+    const axis=vertical?"y":"x", size=vertical?"h":"w";
+    const paint=mat(null,"tile");
+    for(let i=1;i+1.4<road[size] && i<256;i+=4) {
+      const stripe=vertical?{x:road.x+road.w/2,y:road.y+i,w:.09,h:1.4}:{x:road.x+i,y:road.y+road.h/2,w:1.4,h:.09};
+      surface(stripe,z-.078,.002,paint);
     }
-    const mesh = new THREE.InstancedMesh(
-      shape,
-      new THREE.MeshStandardMaterial({ color, roughness: 0.95, flatShading: true }),
-      items.length
-    );
-    const obj = new THREE.Object3D();
-    items.forEach((p, i) => {
-      pose(obj, p, i);
-      obj.updateMatrix();
-      mesh.setMatrixAt(i, obj.matrix);
-      mesh.setColorAt(i, new THREE.Color().setScalar(0.76 + (0.24 * ((i * 7) % 11)) / 10));
-    });
-    mesh.castShadow = mesh.receiveShadow = true;
-    root.add(mesh);
+    // Continue the streetscape beyond the illustrative parcel in realistic mode.
+    const reach=Math.max(plot.w,plot.h,20)*48;
+    const field={x:plot.x-reach,y:plot.y-reach,w:plot.w+2*reach,h:plot.h+2*reach};
+    const strips=[road,sidewalk,layout.curb];
+    for(const part of fill(field,[plot,...strips.map(r=>({...r,[axis]:field[axis],[size]:field[size]}))])) surface(part,z,.14,grass,context);
+    // A distant tree line gives the street a horizon, outside the displayed site.
+    const random=randomSequence(cfg.seed ?? 73);
+    const trees=[];
+    const depth=vertical ? plot.w : plot.h;
+    const farSide=(layout.edge==="south" || layout.edge==="west") ? 1 : -1;
+    for(let i=0; i<14; i++) {
+      const along=(vertical?plot.y:plot.x)+(Math.floor(i/3)-1)*13+(i%3)*2+random()*3;
+      const across=(vertical?plot.x:plot.y)+depth/2+farSide*(depth/2+35+random()*16);
+      trees.push({kind:i%4===0?"conifer":"tree", x:vertical?across:along, y:vertical?along:across,
+        radius:1.4+random()*.8,height:4.5+random()*3});
+    }
+    context.add(buildPlanting({plants:trees,gardens:[],objects:[],elevation:z},41,true));
+    for(const [i,r] of strips.entries()) for(const start of [r[axis]-reach,r[axis]+r[size]]) {
+      surface({...r,[axis]:start,[size]:reach},z+[-.08,.012,.018][i],.14,i===0?asphalt:paving,context);
+    }
   }
-  batch(trees, new THREE.CylinderGeometry(0.68, 1, 1, 7), 0x79553e, (o, p) => {
-    o.position.set(p.x, z + p.height * 0.24, -p.y);
-    o.scale.set(p.radius * 0.14, p.height * 0.48, p.radius * 0.14);
-  });
-  for (const kind of ["tree", "shrub", "conifer"]) {
-    const plants = layout.plants.filter((p) => p.kind === kind);
-    const shape =
-      kind === "conifer" ? new THREE.ConeGeometry(1, 1, 9) : new THREE.IcosahedronGeometry(1, 1);
-    batch(plants, shape, { tree: 0x6e934e, shrub: 0x83964d, conifer: 0x476c58 }[kind], (o, p, i) => {
-      const base = kind === "shrub" ? 0 : p.height * 0.28,
-        height = p.height - base;
-      o.position.set(p.x, z + base + height / 2, -p.y);
-      o.rotation.y = i * 2.4;
-      o.scale.set(p.radius, kind === "conifer" ? height : height / 2, p.radius * 0.93);
-    });
+  for(const [i,path] of paths.entries()) for(const part of fill(path,paths.slice(0,i))) surface(part,z+.012,.14,paving);
+  for(const [i,garden] of gardens.entries()) for(const part of fill(garden,gardens.slice(0,i))) surface(part,z,.14,mat(null,"soil"));
+  for(const o of layout.objects) {
+    surface(o,z+.45,.09,mat(null,"wood"));
+    for(const f of [.15,.75]) surface({...o,x:o.x+f*o.w,w:o.w*.1},z+.36,.36,mat(null,"metal"));
   }
-  // Trois lobes décentrés par feuillu, dans la couronne réservée par le générateur.
-  const lobes = trees
-    .filter((p) => p.kind === "tree")
-    .flatMap((p) => [0, 1, 2].map((index) => ({ p, index })));
-  batch(lobes, new THREE.IcosahedronGeometry(1, 1), 0x82a65a, (o, { p, index }, i) => {
-    const angle = (index * 2 * Math.PI) / 3 + i * 0.17;
-    o.position.set(
-      p.x + 0.4 * p.radius * Math.cos(angle),
-      z + p.height * (0.64 + 0.04 * index),
-      -p.y + 0.4 * p.radius * Math.sin(angle)
-    );
-    o.rotation.y = angle;
-    o.scale.set(0.59 * p.radius, 0.21 * p.height, 0.57 * p.radius);
-  });
-  return { root, layout };
+  const planting=buildPlanting(layout,cfg.seed ?? 73);
+  for (const batch of [...planting.children]) root.add(batch);
+  // Low garden walls, excluding access reservations, planting and the house.
+  const obstacles=[layout.exclusion,...layout.reservations,...layout.objects,...layout.plants.map(p=>({x:p.x-p.radius,y:p.y-p.radius,w:p.radius*2,h:p.radius*2}))];
+  for(const [edge,r] of Object.entries({
+    west:{...plot,w:.12},east:{...plot,x:plot.x+plot.w-.12,w:.12},
+    north:{x:plot.x+.12,y:plot.y+plot.h-.12,w:plot.w-.24,h:.12},
+    south:{x:plot.x+.12,y:plot.y,w:plot.w-.24,h:.12}
+  })) if(edge!==layout.edge && r.w>0 && r.h>0) for(const part of fill(r,obstacles)) surface(part,z+.65,.65,mat(null,"plaster"),boundary);
+  root.add(boundary,context);
+  return {root,layout,boundary,context};
 }

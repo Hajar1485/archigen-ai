@@ -54,6 +54,12 @@ export function buildRoof(plan) {
       mat(spec.material, "slate")
     );
     sheet.rotation.x = -slope;
+    // Edge flashing follows each existing rake without changing the roof profile.
+    for (const sign of [-1,1]) {
+      const flashing = box(root, [sign*(span/2+.009), sheet.position.y, sheet.position.z],
+        [.018, t+.018, (stop-start)/Math.cos(slope)], mat(null,"metal"));
+      flashing.rotation.x = -slope;
+    }
   }
   if (kind === "gable") {
     const ridge = box(root, [0, rise + t, 0], [span, 0.07, 0.16], mat(spec.material, "slate"));
