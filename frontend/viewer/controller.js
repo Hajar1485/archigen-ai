@@ -11,7 +11,7 @@ export function connectViewer(root) {
   const stats=root.querySelector("[data-stats]");
   const note=root.querySelector("[data-provenance]");
   const state = { exterior:true, interior:true, floors:true, grid:true, cut:false,
-    environment:false, realistic:false, boundary:false, roof:false, details:true, furniture:true, wire:false, axes:false, stats:false };
+    environment:false, realistic:false, boundary:false, roof:false, details:true, furniture:true, wire:false, axes:false, highQuality:false, stats:false };
   function updateNotes() {
     root.querySelector('[data-layer="boundary"]').disabled=!state.environment;
     const notes=[];

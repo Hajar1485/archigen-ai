@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { boxFactory, palette } from "./materials.js";
 import { roofBounds } from "./site-geometry.js";
 
-export function buildRoof(plan) {
+export function buildRoof(plan, surfaceLibrary) {
   const root = new THREE.Group(),
     rect = roofBounds(plan);
   if (!rect)
@@ -15,7 +15,7 @@ export function buildRoof(plan) {
     over = spec.overhang ?? 0.3;
   const span = along + 2 * over,
     t = spec.thickness ?? 0.14;
-  const mat = palette(plan.design.materials),
+  const mat = palette(plan.design.materials, surfaceLibrary),
     box = boxFactory();
   root.position.set(rect.x + rect.w / 2, plan.height, -rect.y - rect.h / 2);
   root.rotation.y = alongX ? 0 : Math.PI / 2;

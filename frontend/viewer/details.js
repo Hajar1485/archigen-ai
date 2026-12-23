@@ -3,10 +3,9 @@ import { boxOnWall, solidBands } from "./geometry.js";
 import { boxFactory, palette } from "./materials.js";
 import { overlaps } from "./site-geometry.js";
 
-export function buildDetails(plan, cap) {
+export function buildDetails(plan, cap, mat = palette(plan.design.materials)) {
   const root = new THREE.Group(),
     parts = {},
-    mat = palette(plan.design.materials),
     box = boxFactory();
   for (const k of ["exterior", "interior", "furniture"]) {
     parts[k] = new THREE.Group();
@@ -62,13 +61,13 @@ export function buildDetails(plan, cap) {
         piece(a, b, -.016, .002, w.thickness, mat(null,"concrete"));
       }
       if (o.kind === "opening") continue;
-      const frame = mat(spec.frame_material, isDoor ? "wood" : "metal");
+      const frame = mat(spec.frame_material, isDoor ? "veneer" : "metal", false, isDoor ? undefined : "#464a49");
       piece(a, a + trim, low, high, depth, frame);
       piece(b - trim, b, low, high, depth, frame);
       piece(a + trim, b - trim, high - trim, high, depth, frame);
       if (isDoor) {
         const thickness = Math.min(spec.leaf_thickness ?? 0.04, w.thickness);
-        piece(a + trim, b - trim, low + 0.008, high - trim, thickness, mat(spec.leaf_material, "wood"));
+        piece(a + trim, b - trim, low + 0.008, high - trim, thickness, mat(spec.leaf_material, "veneer"));
         if (w.exterior && !spec.leaf_material) {
           for (const side of [-1,1]) for (const fraction of [.25,.5,.75]) {
             const at=low+o.height*fraction;
@@ -84,7 +83,7 @@ export function buildDetails(plan, cap) {
           h,
           h + (spec.operation === "sliding" ? 0.1 : 0.025),
           0.018,
-          mat(null, "metal"),
+          mat(null, "metal", false, "#7c7b70"),
           side * (thickness / 2 + 0.009)
         );
       } else {

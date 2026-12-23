@@ -14,14 +14,14 @@ function subtract(r, hole) {
   ].filter(part=>part.w>1e-6 && part.h>1e-6);
 }
 
-export function buildEnvironment(plan) {
+export function buildEnvironment(plan, surfaceLibrary) {
   const layout=siteLayout(plan), cfg=plan.design.site ?? {};
   const {plot,road,sidewalk,curbs,paths,gardens,vertical,streetClear,elevation:z}=layout;
   const root=new THREE.Group(), context=new THREE.Group(), boundary=new THREE.Group();
-  const box=boxFactory(), mat=palette(plan.design.materials);
-  const grass=mat(cfg.terrain_material,"grass"), paving=mat(cfg.paving_material,"concrete");
+  const box=boxFactory(), mat=palette(plan.design.materials, surfaceLibrary);
+  const grass=mat(cfg.terrain_material,"grass"), paving=mat(cfg.paving_material,"paver");
   function surface(r, top, depth, material, group=root) {
-    const mesh = box(group,[r.x+r.w/2,top-depth/2,-r.y-r.h/2],[r.w,depth,r.h],material);
+    const mesh = box(group,[r.x+r.w/2,top-depth/2,-r.y-r.h/2],[r.w,depth,r.h],material,0,[r.x-plot.x,r.y-plot.y]);
     mesh.castShadow = top > z+.025;
     return mesh;
   }

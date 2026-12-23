@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { buildModel, disposeTree } from "./model.js";
 import { frameBounds } from "./camera.js";
-import { daylightSky } from "./daylight.js";
+import { daylightSky, daylightColor, sunDirection } from "./daylight.js";
+import { createSurfaceLibrary } from "./materials.js";
 import { buildRoof } from "./roof.js";
 import { buildEnvironment } from "./environment.js";
 
@@ -18,27 +19,31 @@ export class PlanScene {
     this.overlayMaterials = new Map();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
     const renderer = this.renderer;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.autoUpdate = false;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.setAttribute("aria-label", "Maquette 3D interactive du plan");
     host.append(renderer.domElement);
     this.scene = new THREE.Scene();
     this.studio = new THREE.Color(0xe6ebe9);
     this.sky = daylightSky();
+    this.surfaces = createSurfaceLibrary();
     this.scene.background = this.studio;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.camera = new THREE.PerspectiveCamera(37, 1, 0.02, 500);
     this.controls = new OrbitControls(this.camera, renderer.domElement);
     this.controls.maxPolarAngle = Math.PI / 2 - 0.035;
     this.controls.addEventListener("change", () => this.invalidate());
-    this.scene.add(new THREE.HemisphereLight(0xf3f7ff, 0xc1b39c, 1.05));
+    this.ambient = new THREE.HemisphereLight(0xf3f7ff, 0xc1b39c, 1.05);
+    this.scene.add(this.ambient);
     this.sun = new THREE.DirectionalLight(0xffedd5, 2.5);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.normalBias = 0.012;
+    this.sun.shadow.mapSize.set(1536, 1536);
+    this.sun.shadow.normalBias = .009;
+    this.sun.shadow.bias = -.00012;
+    this.sun.shadow.radius = 1.7;
     this.scene.add(this.sun, this.sun.target);
     this.abort = new AbortController();
     const options = {signal: this.abort.signal};
@@ -105,11 +110,11 @@ export class PlanScene {
     if (this.model) disposeTree(this.model.root);
     if (this.reference) disposeTree(this.reference);
     this.plan = plan;
-    this.model = buildModel(plan);
+    this.model = buildModel(plan, false, this.surfaces);
     this.scene.add(this.model.root);
     this.bounds = new THREE.Box3().setFromObject(this.model.root);
-    this.environment=buildEnvironment(plan);
-    this.roof=buildRoof(plan);
+    this.environment=buildEnvironment(plan,this.surfaces);
+    this.roof=buildRoof(plan,this.surfaces);
     this.scene.add(this.environment.root,this.roof.root);
     this.parcelBounds=this.bounds.clone();
     for (const layer of this.environment.root.children) {
@@ -131,9 +136,11 @@ export class PlanScene {
     this.reference.add(ground,this.grid,this.axes);
     this.ground=ground;
     this.scene.add(this.reference);
+
     this.sun.target.position.copy(center);
-    this.sun.position.copy(center).add(new THREE.Vector3(-.92,1.25,.55).multiplyScalar(span));
-    Object.assign(this.sun.shadow.camera,{left:-span,right:span,top:span,bottom:-span,near:0.02,far:span*5});
+    this.shadowSpan = Math.max(5, .68*span+2.5);
+    const reach = this.shadowSpan;
+    Object.assign(this.sun.shadow.camera,{left:-reach,right:reach,top:reach,bottom:-reach,near:.02,far:reach*3.6});
     this.sun.shadow.camera.updateProjectionMatrix();
     this.camera.near = Math.max(0.002,span/4000);
     this.camera.far = Math.max(span*100,this.parcelBounds.getSize(new THREE.Vector3()).length()*12);
@@ -148,7 +155,7 @@ export class PlanScene {
     if (this.cut !== state.cut) {
       this.clearComplianceHighlights();
       disposeTree(this.model.root);
-      this.model = buildModel(this.plan, state.cut);
+      this.model = buildModel(this.plan, state.cut, this.surfaces);
       this.scene.add(this.model.root);
       this.cut = state.cut;
       this.setComplianceHighlights(this.highlights);
@@ -165,9 +172,21 @@ export class PlanScene {
     this.environment.root.visible=state.environment;
     this.scene.background=state.realistic ? this.sky : this.studio;
     this.scene.environment=state.realistic ? this.sky : null;
-    this.scene.environmentIntensity=.38;
-    const span=Math.max(this.environment.layout.plot.w,this.environment.layout.plot.h,12);
-    this.scene.fog=state.realistic ? new THREE.Fog(0xd4daca,span*1.55,span*5) : null;
+
+    this.scene.environmentIntensity = .43;
+    this.scene.backgroundIntensity = .88;
+    const span = Math.max(this.environment.layout.plot.w,this.environment.layout.plot.h,15);
+    this.scene.fog = state.realistic ? new THREE.Fog(daylightColor,span*2.6,span*8.5) : null;
+    const shadowSize = state.highQuality ? 2048 : 1536;
+    if (this.sun.shadow.mapSize.x !== shadowSize) {
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+      this.sun.shadow.mapSize.set(shadowSize,shadowSize);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1,state.highQuality?1.75:1.25));
+    }
+    const direction = state.realistic ? sunDirection : new THREE.Vector3(-.92,1.25,.55).normalize();
+    this.sun.position.copy(this.sun.target.position).addScaledVector(direction, this.shadowSpan*1.8);
+    this.updateDaylight();
     this.roof.root.visible=state.roof && !this.roof.warning;
     this.axes.visible=state.axes;
     this.grid.visible=state.grid;
@@ -176,7 +195,9 @@ export class PlanScene {
     this.showStats=state.stats;
     this.renderer.shadowMap.needsUpdate=true;
     for(const group of [this.model.root,this.roof.root,this.environment.root]){
-      group.traverse(mesh=>{if(mesh.isMesh) mesh.material.wireframe=state.wire;});
+      group.traverse(mesh=>{
+        if(mesh.isMesh) for(const material of [mesh.material].flat()) material.wireframe=state.wire;
+      });
     }
     this.invalidate();
   }
@@ -217,8 +238,21 @@ export class PlanScene {
     this.invalidate();
   }
 
+
+  updateDaylight() {
+    const inside = this.realistic && this.preset==="inside";
+    this.renderer.toneMappingExposure = inside ? 1.24 : this.realistic ? .97 : 1;
+    this.ambient.color.set(this.realistic ? 0xe3edff : 0xf3f7ff);
+    this.ambient.groundColor.set(this.realistic ? 0xc6b7a2 : 0xc1b39c);
+    this.ambient.intensity = inside ? .96 : this.realistic ? .72 : 1.05;
+    this.sun.color.set(this.realistic ? 0xfff1dd : 0xffedd5);
+    this.sun.intensity = this.realistic ? 3.05 : 2.5;
+    this.sun.shadow.intensity = this.realistic ? .92 : 1;
+  }
+
   view(preset = "iso") {
     this.preset = preset;
+    this.updateDaylight();
     const box=preset==="parcel"?this.parcelBounds:this.bounds.clone();
     if(preset!=="parcel" && this.roof.root.visible) box.expandByObject(this.roof.root);
     const directions={west:[-1,.86,.7],east:[1,.86,-.7],north:[-.7,.86,-1],south:[.7,.86,1]};
@@ -258,6 +292,7 @@ export class PlanScene {
     this.scene.environment = null;
     this.scene.background = null;
     this.sky.dispose();
+    this.surfaces.dispose();
     this.sun.shadow.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

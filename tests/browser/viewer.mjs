@@ -96,6 +96,10 @@ try {
   await layer("cut").uncheck();
   await viewer.locator("summary").click();
   await layer("stats").check();
+  await layer("highQuality").check();
+  await paint();
+  assert.equal(await layer("highQuality").isChecked(),true);
+  await layer("highQuality").uncheck();
   await layer("roof").check();
   await page.click('[data-view="parcel"]');
   await paint();
