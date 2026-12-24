@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { boxOnWall, solidBands } from "./geometry.js";
 import { boxFactory, palette } from "./materials.js";
-import { overlaps } from "./site-geometry.js";
 
 // Batch each bay by material while preserving its opening metadata for highlights.
 function mergeJoinery(group, pieces) {
@@ -63,7 +62,6 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
       box(parts.exterior,s.position,s.size,mat(null,style ? "limestone" : "concrete",false,style?.baseColor),s.angle).userData={wallId:w.id};
     }
   }
-  const obstacles = [];
   for (const w of plan.walls)
     for (const o of w.openings) {
       const isDoor = o.kind === "door",
@@ -71,15 +69,6 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
         b = a + o.width,
         low = o.sill,
         high = low + o.height;
-      if (o.kind !== "window") {
-        const mid = boxOnWall(w, a, b, 0, 1, 1.5).position;
-        obstacles.push({
-          x: mid[0] - (Math.abs(w.ux) * o.width + Math.abs(w.uy) * 1.5) / 2,
-          y: -mid[2] - (Math.abs(w.uy) * o.width + Math.abs(w.ux) * 1.5) / 2,
-          w: Math.abs(w.ux) * o.width + Math.abs(w.uy) * 1.5,
-          h: Math.abs(w.uy) * o.width + Math.abs(w.ux) * 1.5
-        });
-      }
       if (low >= cap) continue;
       const spec = (isDoor ? plan.design.doors : plan.design.windows)?.[o.id] ?? {};
       const trim = Math.min(spec.frame_width ?? .045,o.width/5,o.height/5);
@@ -174,31 +163,5 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
       }
       mergeJoinery(group,pieces);
     }
-  for (const f of plan.design.furniture ?? []) {
-    if (f.height > cap || obstacles.some((o) => overlaps(o, f))) continue;
-    obstacles.push(f);
-    const x = f.x + f.w / 2,
-      z = -f.y - f.h / 2,
-      h = f.height,
-      wood = mat(f.material, "wood");
-    const place = (cx, cy, cz, w, height, d, m) =>
-      box(parts.furniture, [cx, cy, cz], [w, height, d], m);
-    if (f.kind === "table") {
-      place(x, h * 0.92, z, f.w, h * 0.16, f.h, wood);
-      for (const dx of [-0.38, 0.38])
-        for (const dz of [-0.38, 0.38])
-          place(x + dx * f.w, h * 0.42, z + dz * f.h, f.w * 0.08, h * 0.84, f.h * 0.08, wood);
-    } else if (f.kind === "sofa") {
-      const cloth = mat(f.material, "plaster");
-      place(x, h * 0.27, z, f.w, h * 0.54, f.h, cloth);
-      place(x, h * 0.74, z - f.h * 0.42, f.w, h * 0.52, f.h * 0.16, cloth);
-      for (const end of [-1, 1])
-        place(x + end * f.w * 0.455, h * 0.59, z, f.w * 0.09, h * 0.36, f.h, cloth);
-    } else {
-      place(x, h * 0.22, z, f.w, h * 0.44, f.h, wood);
-      place(x, h * 0.62, z, f.w * 0.96, h * 0.34, f.h * 0.96, mat(null, "plaster"));
-      place(x, h * 0.88, z - f.h * 0.31, f.w * 0.8, h * 0.24, f.h * 0.27, mat(null, "tile"));
-    }
-  }
   return { root, parts };
 }

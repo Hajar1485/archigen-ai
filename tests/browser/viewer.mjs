@@ -79,6 +79,7 @@ try {
   await changed(()=>layer("details").check());
   await shot("v2-2-finitions");
   await changed(()=>layer("furniture").uncheck());await layer("furniture").check();
+  assert.equal(await page.inputValue("#plan-json"),canonical);
   await layer("grid").uncheck();
   await changed(()=>layer("environment").check());
   await page.click('[data-view="parcel"]');

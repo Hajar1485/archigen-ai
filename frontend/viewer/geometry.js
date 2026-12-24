@@ -107,7 +107,8 @@ export function preparePlan(plan) {
     w.end = w.length + endAllowance(w, walls, w.x2, w.y2, false);
     if (w.end <= w.start) { w.start = 0; w.end = w.length; }
   }
-  return { floors, walls, height, site: plan.site, design: plan.visualization ?? {} };
+  return { floors, walls, height, site: plan.site, design: plan.visualization ?? {},
+    spaces: plan.import_metadata?.spaces ?? [] };
 }
 
 export function boxOnWall(wall, a, b, bottom, top, depth = wall.thickness) {

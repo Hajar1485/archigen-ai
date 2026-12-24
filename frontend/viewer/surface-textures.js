@@ -73,6 +73,10 @@ function pixel(kind, u, v, x, y) {
     const bedding = noise(u,v,3,36,49);
     value = .91 + .12*(bedding-.5) + .09*(medium-.5);
     height += .18*bedding;
+  } else if (kind === "porcelainSurface") {
+    value=.98+.015*(fine-.5);
+    height*=.18;
+    rough=.34;
   } else if (kind === "metal") rough = .48;
   else if (kind === "paint") {
     value = .97 + .025*(fine-.5);

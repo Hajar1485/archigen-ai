@@ -7,6 +7,7 @@ import { createSurfaceLibrary } from "./materials.js";
 import { buildRoof } from "./roof.js";
 import { buildEnvironment } from "./environment.js";
 import { roomBounds } from "./interior-layout.js";
+import { furnishPlan } from "./furniture-layout.js";
 
 const complianceColors = {
   COMPLIANT: 0x248452, NON_COMPLIANT: 0xce372e, NOT_VERIFIABLE: 0xd38b26, NOT_APPLICABLE: 0x7c8594,
@@ -112,9 +113,10 @@ export class PlanScene {
     if (this.model) disposeTree(this.model.root);
     if (this.reference) disposeTree(this.reference);
     this.plan = plan;
+    this.furniture = furnishPlan(plan);
     this.environment=buildEnvironment(plan,this.surfaces);
     this.style = state.style;
-    this.model = buildModel(plan, false, this.surfaces,state.style,this.environment.layout);
+    this.model = buildModel(plan, false, this.surfaces,state.style,this.environment.layout,this.furniture);
     this.scene.add(this.model.root);
     this.bounds = new THREE.Box3().setFromObject(this.model.root);
     this.roofOptions=this.roofKey(state);
@@ -171,7 +173,7 @@ export class PlanScene {
       this.clearComplianceHighlights();
       disposeTree(this.model.root);
       this.style=state.style;
-      this.model = buildModel(this.plan, state.cut, this.surfaces,state.style,this.environment.layout);
+      this.model = buildModel(this.plan, state.cut, this.surfaces,state.style,this.environment.layout,this.furniture);
       this.scene.add(this.model.root);
       this.cut = state.cut;
       this.setComplianceHighlights(this.highlights);

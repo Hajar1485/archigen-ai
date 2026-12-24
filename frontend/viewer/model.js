@@ -6,6 +6,7 @@ import { palette, boxFactory } from "./materials.js";
 import { buildDetails } from "./details.js";
 import { wallMeshGeometry } from "./wall-mesh.js";
 import { daylightRatio, finishRuns } from "./interior-layout.js";
+import { buildFurniture } from "./furniture-render.js";
 import { interiorPalette, floorFinish, interiorTrim } from "./interior.js";
 
 export function disposeTree(root) {
@@ -24,7 +25,7 @@ export function disposeTree(root) {
   root.removeFromParent();
 }
 
-export function buildModel(plan, cutaway = false, surfaceLibrary, styleId, layout) {
+export function buildModel(plan, cutaway = false, surfaceLibrary, styleId, layout, furniture = []) {
   const root = new THREE.Group();
   const finish = palette(plan.design.materials, surfaceLibrary), box=boxFactory();
   const layers = {};
@@ -74,7 +75,8 @@ export function buildModel(plan, cutaway = false, surfaceLibrary, styleId, layou
   const details=buildDetails(plan,cap,finish,styles[styleId]);
   if(styles[styleId] && layout) facadeDetails(details.parts.exterior,plan,cap,styles[styleId],layout,box,finish);
   const interior=interiorTrim(plan,cap,runs,colors,finish);
-  root.add(details.root,interior.root);
+  buildFurniture(details.parts.furniture,furniture,cap,finish,styleId);
+  root.add(details.root,interior.root,details.parts.furniture);
   const daylight=new Map(plan.floors.map(room=>[room.id,daylightRatio(plan,room,runs)]));
   return {root,layers,details,interior,daylight};
 }
