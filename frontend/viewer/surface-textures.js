@@ -68,6 +68,10 @@ function pixel(kind, u, v, x, y) {
     value = .93 + variation*(hash(column,row,61)-.5) + .034*(medium-.5) - .15*(1-bevel);
     height = bevel*.55 + (kind==="slate"? .08*Math.cos(across*Math.PI*2):0) + .12*fine;
     rough = kind==="tile"?.64:kind==="slate"?.85:.88;
+  } else if (kind === "limestone") {
+    const bedding = noise(u,v,3,36,49);
+    value = .91 + .12*(bedding-.5) + .09*(medium-.5);
+    height += .18*bedding;
   } else if (kind === "metal") rough = .48;
   else if (kind === "paint") {
     value = .97 + .025*(fine-.5);

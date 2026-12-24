@@ -163,7 +163,7 @@ try {
   await page.waitForSelector('#view3d[data-state=ready] [role=status]:not(:empty)');
   assert.match(await viewer.locator("[role=status]").innerText(),/Aucun mur/);
   await layer("roof").check();
-  assert.match(await viewer.locator("[data-provenance]").innerText(),/contour rectangulaire/);
+  assert.match(await viewer.locator("[data-provenance]").innerText(),/contour extérieur fermé/);
   await layer("roof").uncheck();
   await page.evaluate(()=>document.dispatchEvent(new CustomEvent("plan-changed",{detail:{rooms:[]}})));
   assert.equal(await viewer.getAttribute("data-state"),"error");

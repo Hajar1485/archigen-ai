@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { facadeDetails } from "./facade.js";
+import { styles } from "./styles.js";
 import { solidBands } from "./geometry.js";
 import { palette, boxFactory } from "./materials.js";
 import { buildDetails } from "./details.js";
@@ -20,7 +22,7 @@ export function disposeTree(root) {
   root.removeFromParent();
 }
 
-export function buildModel(plan, cutaway = false, surfaceLibrary) {
+export function buildModel(plan, cutaway = false, surfaceLibrary, styleId, layout) {
   const root = new THREE.Group();
   const finish = palette(plan.design.materials, surfaceLibrary), box=boxFactory();
   const layers = {};
@@ -47,7 +49,9 @@ export function buildModel(plan, cutaway = false, surfaceLibrary) {
 
       const room = wall.exterior && plan.floors.find(r=>wall.adjacent_room_ids?.includes(r.id));
       const inward = room ? Math.sign((room.position[0]-wall.x1)*wall.uy + (room.position[2]+wall.y1)*wall.ux) : 0;
-      const material = finish(plan.design.wall_finishes?.[wall.id]?.material,wall.exterior?"plaster":"paint");
+      const style=styles[styleId];
+      const material = style && wall.exterior ? finish(null,"plaster",false,style.wall)
+        : finish(plan.design.wall_finishes?.[wall.id]?.material,wall.exterior?"plaster":"paint");
       const mesh = new THREE.Mesh(wallMeshGeometry(bands,wall.thickness,inward),
         inward ? [material,finish(null,"paint")] : material);
       mesh.position.set(wall.x1,0,-wall.y1);
@@ -58,7 +62,8 @@ export function buildModel(plan, cutaway = false, surfaceLibrary) {
     }
 
   }
-  const details=buildDetails(plan,cap,finish);
+  const details=buildDetails(plan,cap,finish,styles[styleId]);
+  if(styles[styleId] && layout) facadeDetails(details.parts.exterior,plan,cap,styles[styleId],layout,box,finish);
   root.add(details.root);
   return {root,layers,details};
 }

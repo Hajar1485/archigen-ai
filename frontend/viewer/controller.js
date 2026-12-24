@@ -11,19 +11,22 @@ export function connectViewer(root) {
   const stats=root.querySelector("[data-stats]");
   const note=root.querySelector("[data-provenance]");
   const state = { exterior:true, interior:true, floors:true, grid:true, cut:false,
-    environment:false, realistic:false, boundary:false, roof:false, details:true, furniture:true, wire:false, axes:false, highQuality:false, stats:false };
+    style:"", profile:"auto", terrace:true, environment:false, realistic:false, boundary:false, roof:false, details:true, furniture:true, wire:false, axes:false, highQuality:false, stats:false };
   function updateNotes() {
     root.querySelector('[data-layer="boundary"]').disabled=!state.environment;
+    root.querySelector('[data-layer="terrace"]').disabled=!state.roof || scene.roof.kind!=="flat";
     const notes=[];
     if(state.environment) notes.push(scene.environment.layout.illustrativeExtent
       ? "Abords et limites illustratifs, sans valeur cadastrale."
       : "Paysage illustratif sur l’emprise du terrain fourni.");
+    if(state.style || state.roof) notes.push("Détails illustratifs, sans validation structurelle.");
     if(state.details) notes.push("Menuiseries et finitions du plan ou de présentation.");
     if(state.roof && !scene.roof.warning) {
       const source=scene.plan.design.roof?.provenance??"assumed";
       const origins={measured:"mesurée",extracted:"extraite",manual:"spécifiée",inferred:"inférée",
         assumed:"supposée",illustrative:"illustrative"};
-      notes.push("Toiture "+origins[source]+".");
+      notes.push(state.profile!=="auto" || state.style || scene.roof.note ? "Profil et parements illustratifs." : "Toiture "+origins[source]+".");
+      if(scene.roof.note) notes.push(scene.roof.note);
     }
     if(state.environment && !scene.environment.layout.streetClear) notes.push("Voirie omise · dégagement insuffisant.");
     if(state.roof && scene.roof.warning) notes.push(scene.roof.warning);
@@ -103,6 +106,13 @@ export function connectViewer(root) {
     }
   },{signal:signal.signal});
   root.addEventListener("change", e => {
+    const appearance=e.target.dataset.appearance;
+    if(appearance==="style" || appearance==="profile"){
+      state[appearance]=e.target.value;
+      scene?.display(state);
+      if(scene) updateNotes();
+      return;
+    }
     const key = e.target.dataset.layer;
     if (!Object.hasOwn(state,key)) return;
     state[key] = e.target.checked;

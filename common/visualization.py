@@ -45,7 +45,7 @@ class Window(Joinery):
 
 
 class Roof(VisualRecord):
-    kind: Literal["flat", "shed", "gable"]
+    kind: Literal["flat", "shed", "gable", "hip"]
     ridge_axis: Literal["x", "y"] = "x"
     pitch_deg: float = Field(default=25, gt=0, le=60)
     overhang: float = Field(default=0.3, ge=0, le=2)

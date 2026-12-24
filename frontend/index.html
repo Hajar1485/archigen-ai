@@ -64,6 +64,14 @@
           <button type="button" data-view="reset">Recentrer</button>
         </div>
         <div class="viewer-layers">
+          <label>Style <select data-appearance="style">
+            <option value="">Finitions du plan</option><option value="moderne">Moderne</option>
+            <option value="traditionnel">Traditionnel</option><option value="mediterraneen">Méditerranéen</option>
+            <option value="minimaliste">Minimaliste</option></select></label>
+          <label>Profil <select data-appearance="profile">
+            <option value="auto">Plan ou style</option><option value="flat">Toit plat</option>
+            <option value="gable">Deux pans</option><option value="hip">Croupes</option></select></label>
+          <label><input type="checkbox" data-layer="terrace" checked> Finition terrasse</label>
           <label><input type="checkbox" data-layer="exterior" checked> Façades</label>
           <label><input type="checkbox" data-layer="interior" checked> Cloisons</label>
           <label><input type="checkbox" data-layer="floors" checked> Sols</label>

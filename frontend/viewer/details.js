@@ -3,7 +3,7 @@ import { boxOnWall, solidBands } from "./geometry.js";
 import { boxFactory, palette } from "./materials.js";
 import { overlaps } from "./site-geometry.js";
 
-export function buildDetails(plan, cap, mat = palette(plan.design.materials)) {
+export function buildDetails(plan, cap, mat = palette(plan.design.materials), style) {
   const root = new THREE.Group(),
     parts = {},
     box = boxFactory();
@@ -17,12 +17,12 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials)) {
     if (!room) continue;
     const outward = Math.sign((w.x1-room.position[0])*w.uy + (-w.y1-room.position[2])*w.ux);
     if (!outward) continue;
-    for (const band of solidBands(w.start,w.end,Math.min(.20,cap),w.openings)) {
+    for (const band of solidBands(w.start,w.end,Math.min(style?.baseHeight ?? .20,cap),w.openings)) {
       const s = boxOnWall(w,band.a,band.b,band.bottom,band.top,.018);
       const offset = outward*(w.thickness/2+.009);
       s.position[0] += offset*w.uy;
       s.position[2] += offset*w.ux;
-      box(parts.exterior,s.position,s.size,mat(null,"concrete"),s.angle).userData={wallId:w.id};
+      box(parts.exterior,s.position,s.size,mat(null,style ? "limestone" : "concrete",false,style?.baseColor),s.angle).userData={wallId:w.id};
     }
   }
   const obstacles = [];

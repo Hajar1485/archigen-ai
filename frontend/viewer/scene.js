@@ -110,11 +110,13 @@ export class PlanScene {
     if (this.model) disposeTree(this.model.root);
     if (this.reference) disposeTree(this.reference);
     this.plan = plan;
-    this.model = buildModel(plan, false, this.surfaces);
+    this.environment=buildEnvironment(plan,this.surfaces);
+    this.style = state.style;
+    this.model = buildModel(plan, false, this.surfaces,state.style,this.environment.layout);
     this.scene.add(this.model.root);
     this.bounds = new THREE.Box3().setFromObject(this.model.root);
-    this.environment=buildEnvironment(plan,this.surfaces);
-    this.roof=buildRoof(plan,this.surfaces);
+    this.roofOptions=this.roofKey(state);
+    this.roof=buildRoof(plan,this.surfaces,state,this.environment.layout);
     this.scene.add(this.environment.root,this.roof.root);
     this.parcelBounds=this.bounds.clone();
     for (const layer of this.environment.root.children) {
@@ -151,11 +153,23 @@ export class PlanScene {
     this.view("iso");
   }
 
+  roofKey(state) { return [state.style,state.profile,state.terrace].join("/"); }
+
   display(state) {
-    if (this.cut !== state.cut) {
+    if(this.roofOptions!==this.roofKey(state)){
+      disposeTree(this.roof.root);
+      this.roof=buildRoof(this.plan,this.surfaces,state,this.environment.layout);
+      this.scene.add(this.roof.root);
+      this.roofOptions=this.roofKey(state);
+      this.parcelBounds=this.bounds.clone();
+      for(const layer of this.environment.root.children) if(layer!==this.environment.context) this.parcelBounds.expandByObject(layer);
+      this.parcelBounds.expandByObject(this.roof.root);
+    }
+    if (this.cut !== state.cut || this.style !== state.style) {
       this.clearComplianceHighlights();
       disposeTree(this.model.root);
-      this.model = buildModel(this.plan, state.cut, this.surfaces);
+      this.style=state.style;
+      this.model = buildModel(this.plan, state.cut, this.surfaces,state.style,this.environment.layout);
       this.scene.add(this.model.root);
       this.cut = state.cut;
       this.setComplianceHighlights(this.highlights);

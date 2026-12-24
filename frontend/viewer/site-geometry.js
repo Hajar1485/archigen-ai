@@ -1,3 +1,5 @@
+import { footprint } from "./footprint.js";
+
 // Rectangles: coin inférieur gauche et dimensions en mètres dans le plan.
 export function overlaps(a, b) {
   return (
@@ -48,47 +50,9 @@ export function houseBounds(plan) {
   return extent(rects);
 }
 
-// Profil volontairement limité à quatre côtés complets. Vérifie aussi les pièces.
 export function roofBounds(plan) {
-  const walls = plan.walls.filter((w) => w.exterior);
-  if (walls.length !== 4) return null;
-  const axes = extent(
-    walls.flatMap((w) =>
-      [
-        [w.x1, w.y1],
-        [w.x2, w.y2]
-      ].map(([x, y]) => ({ x, y, w: 0, h: 0 }))
-    )
-  );
-  const near = (a, b) => Math.abs(a - b) < 1e-6;
-  const face = (horizontal, at) => {
-    const fixed = horizontal ? "y" : "x",
-      along = horizontal ? "x" : "y";
-    const min = axes[along],
-      max = min + (horizontal ? axes.w : axes.h);
-    return walls.find(
-      (w) =>
-        near(w[fixed + "1"], at) &&
-        near(w[fixed + "2"], at) &&
-        near(Math.min(w[along + "1"], w[along + "2"]), min) &&
-        near(Math.max(w[along + "1"], w[along + "2"]), max)
-    );
-  };
-  const sides = [
-    face(false, axes.x),
-    face(false, axes.x + axes.w),
-    face(true, axes.y),
-    face(true, axes.y + axes.h)
-  ];
-  if (sides.some((w) => !w) || new Set(sides).size !== 4) return null;
-  if (
-    plan.floors.some(
-      ({ position: [x, , z], size: [w, , h] }) => !contains(axes, { x: x - w / 2, y: -z - h / 2, w, h })
-    )
-  )
-    return null;
-  const [west, east, south, north] = sides.map((w) => w.thickness / 2);
-  return { x: axes.x - west, y: axes.y - south, w: axes.w + west + east, h: axes.h + south + north };
+  const ring=footprint(plan);
+  return ring?.length===4 ? extent(ring.map(([x,y])=>({x,y,w:0,h:0}))) : null;
 }
 export function randomSequence(seed) {
   return () => {

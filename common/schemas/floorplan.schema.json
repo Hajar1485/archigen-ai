@@ -611,7 +611,8 @@
           "enum": [
             "flat",
             "shed",
-            "gable"
+            "gable",
+            "hip"
           ],
           "title": "Kind",
           "type": "string"
