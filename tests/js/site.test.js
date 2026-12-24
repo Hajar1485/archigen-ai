@@ -76,7 +76,7 @@ test("window divisions, door leaves, UVs and cut height remain in the real openi
   const wall = plan.walls.find((w) => w.openings.includes(window));
   const parts = buildDetails(plan, plan.height);
   const meshes = parts.parts.exterior.children.filter((m) => m.userData.openingId === window.id);
-  assert.equal(meshes.length, 6); // four strips, pane, one vertical division
+  assert.equal(meshes.length, 3); // batched frame, sill and pane
   for (const mesh of meshes) {
     const b = new Box3().setFromObject(mesh);
     assert.ok(b.min.y >= window.sill - 1e-6 && b.max.y <= window.sill + window.height + 1e-6);
@@ -84,7 +84,7 @@ test("window divisions, door leaves, UVs and cut height remain in the real openi
     assert.ok(s >= window.offset && s <= window.offset + window.width);
   }
   assert.ok(
-    parts.parts.exterior.children.filter((m) => m.userData.openingId === "entrance").length >= 5
+    parts.parts.exterior.children.filter((m) => m.userData.openingId === "entrance").length >= 4
   );
   const cut = buildDetails(plan, 0.85);
   assert.ok(new Box3().setFromObject(cut.parts.exterior).max.y <= 0.850001);

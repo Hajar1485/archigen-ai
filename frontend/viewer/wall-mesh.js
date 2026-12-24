@@ -2,7 +2,7 @@ import { BufferGeometry, Float32BufferAttribute } from "three";
 
 // Parement fermé à partir des bandes solides. Aux jonctions de bandes,
 // émettre seulement les portions de tableau qui donnent sur un vide.
-export function wallMeshGeometry(bands, thickness, inward = 0) {
+export function wallMeshGeometry(bands, thickness, inward = 0, finishes) {
   const positions = [], d = thickness / 2;
   const left = new Map(), right = new Map();
   for (const band of bands) {
@@ -11,8 +11,14 @@ export function wallMeshGeometry(bands, thickness, inward = 0) {
       map.get(key).push(band);
     }
   }
-  const uv = [];
-  function quad(a,b,c,e) {
+  const uv = [], groups = new Map();
+  function quad(a,b,c,e,material = 0) {
+    if (finishes) {
+      const indices = groups.get(material) ?? [];
+      const start = positions.length/3;
+      for(let i=0;i<6;i++) indices.push(start+i);
+      groups.set(material,indices);
+    }
     for (const p of [a,b,c,a,c,e]) {
       positions.push(...p);
       if (a[2] === b[2] && b[2] === c[2]) uv.push(p[0], p[1]);
@@ -34,9 +40,36 @@ export function wallMeshGeometry(bands, thickness, inward = 0) {
     }
     face(cursor,top);
   }
+  function longFace(a,b,bottom,top,side) {
+    const z=side*d;
+    function draw(start,end,lo,hi,material){
+      if(side<0) [start,end]=[end,start];
+      quad([start,lo,z],[end,lo,z],[end,hi,z],[start,hi,z],material);
+    }
+    const sideFinishes=finishes?.get(side);
+    if(!sideFinishes?.length) {
+      draw(a,b,bottom,top,side===inward && finishes ? 1 : 0);
+      return;
+    }
+    const spans=sideFinishes.filter(run=>run.start<b && run.end>a);
+    const cuts=[...new Set([a,b,...spans.flatMap(run=>[Math.max(a,run.start),Math.min(b,run.end)])])].sort((u,v)=>u-v);
+    for(let i=1;i<cuts.length;i++){
+      const start=cuts[i-1],end=cuts[i],mid=(start+end)/2;
+      if(end-start<1e-8) continue;
+      const finish=spans.find(run=>mid>run.start && mid<run.end);
+      const covering=finish?.tileHeight ?? 0;
+      if(covering>bottom && covering<top) {
+        draw(start,end,bottom,covering,finish.tile);
+        draw(start,end,covering,top,1);
+      } else {
+        draw(start,end,bottom,top,covering>=top ? finish.tile : finish || side===inward ? 1 : 0);
+      }
+    }
+  }
+
   for (const {a,b,bottom:l,top:h} of bands) {
-    quad([a,l,d],[b,l,d],[b,h,d],[a,h,d]);
-    quad([b,l,-d],[a,l,-d],[a,h,-d],[b,h,-d]);
+    longFace(a,b,l,h,1);
+    longFace(a,b,l,h,-1);
     quad([a,h,d],[b,h,d],[b,h,-d],[a,h,-d]);
     quad([a,l,-d],[b,l,-d],[b,l,d],[a,l,d]);
     jamb(a,l,h,right.get(a),false);
@@ -46,7 +79,14 @@ export function wallMeshGeometry(bands, thickness, inward = 0) {
   geometry.setAttribute("position",new Float32BufferAttribute(positions,3));
   geometry.setAttribute("uv",new Float32BufferAttribute(uv,2));
   geometry.computeVertexNormals();
-  if (inward) {
+  if (finishes) {
+    const index=[];
+    for(const [material,indices] of groups){
+      geometry.addGroup(index.length,indices.length,material);
+      for(const i of indices) index.push(i);
+    }
+    geometry.setIndex(index);
+  } else if (inward) {
     const outside = [], inside = [];
     const normals = geometry.attributes.normal;
     for(let i=0;i<normals.count;i+=3) {

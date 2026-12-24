@@ -5,6 +5,8 @@ import { solidBands } from "./geometry.js";
 import { palette, boxFactory } from "./materials.js";
 import { buildDetails } from "./details.js";
 import { wallMeshGeometry } from "./wall-mesh.js";
+import { daylightRatio, finishRuns } from "./interior-layout.js";
+import { interiorPalette, floorFinish, interiorTrim } from "./interior.js";
 
 export function disposeTree(root) {
   const geometries = new Set(), materials = new Set(), textures = new Set();
@@ -26,16 +28,16 @@ export function buildModel(plan, cutaway = false, surfaceLibrary, styleId, layou
   const root = new THREE.Group();
   const finish = palette(plan.design.materials, surfaceLibrary), box=boxFactory();
   const layers = {};
+  const style=styles[styleId], colors=interiorPalette(styleId), runs=finishRuns(plan);
   for (const key of ["exterior", "interior", "floors"]) {
     layers[key] = new THREE.Group();
     root.add(layers[key]);
   }
   for (const room of plan.floors) {
     const choice=plan.design.floor_finishes?.[room.id];
-    const tiled=["bathroom","kitchen"].includes(room.type);
-    const color={bathroom:"#c4ccc6",kitchen:"#d0c7b9",corridor:"#c7a987"}[room.type];
+    const [kind,color]=floorFinish(room,colors);
     const [x,,z]=room.position,[w,,d]=room.size;
-    const material=finish(choice?.material,tiled?"tile":"wood",false,color);
+    const material=finish(choice?.material,kind,false,color);
     box(layers.floors,room.position,room.size,material,0,[x-w/2,-z-d/2]).userData={
       roomId:room.id,name:room.name,area:room.area
     };
@@ -49,11 +51,18 @@ export function buildModel(plan, cutaway = false, surfaceLibrary, styleId, layou
 
       const room = wall.exterior && plan.floors.find(r=>wall.adjacent_room_ids?.includes(r.id));
       const inward = room ? Math.sign((room.position[0]-wall.x1)*wall.uy + (room.position[2]+wall.y1)*wall.ux) : 0;
-      const style=styles[styleId];
-      const material = style && wall.exterior ? finish(null,"plaster",false,style.wall)
-        : finish(plan.design.wall_finishes?.[wall.id]?.material,wall.exterior?"plaster":"paint");
-      const mesh = new THREE.Mesh(wallMeshGeometry(bands,wall.thickness,inward),
-        inward ? [material,finish(null,"paint")] : material);
+      const explicit=plan.design.wall_finishes?.[wall.id]?.material;
+      const painted=finish(wall.exterior?null:explicit,"paint",false,colors.paint);
+      const material = wall.exterior ? (style ? finish(null,"plaster",false,style.wall)
+        : finish(explicit,"plaster")) : painted;
+      const finishes=new Map([...runs.get(wall.id)].map(([side,spans])=>[side,spans.map(run=>{
+        const type=run.room.type;
+        const tileHeight=type==="bathroom"?Math.min(2.1,plan.height*.78):type==="kitchen"?1.18:0;
+        return {...run,tileHeight,tile:type==="bathroom"?2:3};
+      })]));
+      const materials=[material,painted,
+        finish(null,"walltile",false,"#d6dfda"),finish(null,"walltile",false,colors.ceramic)];
+      const mesh = new THREE.Mesh(wallMeshGeometry(bands,wall.thickness,inward,finishes),materials);
       mesh.position.set(wall.x1,0,-wall.y1);
       mesh.rotation.y = wall.angle;
       mesh.castShadow = mesh.receiveShadow = true;
@@ -64,6 +73,8 @@ export function buildModel(plan, cutaway = false, surfaceLibrary, styleId, layou
   }
   const details=buildDetails(plan,cap,finish,styles[styleId]);
   if(styles[styleId] && layout) facadeDetails(details.parts.exterior,plan,cap,styles[styleId],layout,box,finish);
-  root.add(details.root);
-  return {root,layers,details};
+  const interior=interiorTrim(plan,cap,runs,colors,finish);
+  root.add(details.root,interior.root);
+  const daylight=new Map(plan.floors.map(room=>[room.id,daylightRatio(plan,room,runs)]));
+  return {root,layers,details,interior,daylight};
 }

@@ -3,6 +3,44 @@ import { boxOnWall, solidBands } from "./geometry.js";
 import { boxFactory, palette } from "./materials.js";
 import { overlaps } from "./site-geometry.js";
 
+// Batch each bay by material while preserving its opening metadata for highlights.
+function mergeJoinery(group, pieces) {
+  const materials=new Map();
+  for(const mesh of pieces){
+    const batch=materials.get(mesh.material) ?? [];
+    batch.push(mesh);materials.set(mesh.material,batch);
+  }
+  for(const [material,parts] of materials){
+    if(parts.length<2) continue;
+    const origin=parts[0].position.clone(), positions=[], normals=[], uvs=[];
+    for(const part of parts){
+      const {position,normal,uv}=part.geometry.attributes;
+      const vector=new THREE.Vector3(), up=new THREE.Vector3(0,1,0);
+      const offset=part.position.clone().sub(origin);
+      const indices=part.geometry.index;
+      for(let i=0;i<indices.count;i++){
+        const index=indices.getX(i);
+        vector.fromBufferAttribute(position,index).applyAxisAngle(up,part.rotation.y).add(offset);
+        positions.push(vector.x,vector.y,vector.z);
+        vector.fromBufferAttribute(normal,index).applyAxisAngle(up,part.rotation.y);
+        normals.push(vector.x,vector.y,vector.z);
+        uvs.push(uv.getX(index),uv.getY(index));
+      }
+      part.removeFromParent();
+    }
+    const geometry=new THREE.BufferGeometry();
+    geometry.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+    geometry.setAttribute("normal",new THREE.Float32BufferAttribute(normals,3));
+    geometry.setAttribute("uv",new THREE.Float32BufferAttribute(uvs,2));
+    const mesh=new THREE.Mesh(geometry,material);
+    mesh.position.copy(origin);
+    mesh.castShadow=parts[0].castShadow;
+    mesh.receiveShadow=true;
+    mesh.userData=parts[0].userData;
+    group.add(mesh);
+  }
+}
+
 export function buildDetails(plan, cap, mat = palette(plan.design.materials), style) {
   const root = new THREE.Group(),
     parts = {},
@@ -44,9 +82,9 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
       }
       if (low >= cap) continue;
       const spec = (isDoor ? plan.design.doors : plan.design.windows)?.[o.id] ?? {};
-      const trim = spec.frame_width ?? Math.min(0.045, o.width / 5, o.height / 5);
+      const trim = Math.min(spec.frame_width ?? .045,o.width/5,o.height/5);
       const depth = Math.min(spec.frame_depth ?? 0.07, w.thickness);
-      const group = parts[w.exterior ? "exterior" : "interior"];
+      const group = parts[w.exterior ? "exterior" : "interior"], pieces = [];
       function piece(start, end, lo, hi, d, material, shift = 0) {
         hi = Math.min(cap, hi);
         if (hi <= lo || end <= start) return;
@@ -55,39 +93,67 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
         s.position[2] += shift * w.ux;
         const m = box(group, s.position, s.size, material, s.angle);
         m.userData = { openingId: o.id, wallId: w.id };
+        pieces.push(m);
         return m;
       }
       if (o.kind !== "window" && low === 0) {
-        piece(a, b, -.016, .002, w.thickness, mat(null,"concrete"));
+        piece(a,b,-.022,.0008,w.thickness,mat(null,"limestone",false,"#b4aa96"));
       }
-      if (o.kind === "opening") continue;
-      const frame = mat(spec.frame_material, isDoor ? "veneer" : "metal", false, isDoor ? undefined : "#464a49");
+      if (o.kind === "opening") {
+        const lining=mat(null,"paint",false,"#e5dfd4");
+        const edge=Math.min(.014,trim*.5);
+        piece(a,a+edge,low,high,w.thickness,lining);
+        piece(b-edge,b,low,high,w.thickness,lining);
+        piece(a+edge,b-edge,high-edge,high,w.thickness,lining);
+        mergeJoinery(group,pieces);
+        continue;
+      }
+      const doorFrameColor=w.exterior ? undefined : style?.trim==="veneer" ? "#b49a79" : "#e4dbcd";
+      const frame = mat(spec.frame_material,isDoor?"veneer":"metal",false,isDoor?doorFrameColor:"#464a49");
       piece(a, a + trim, low, high, depth, frame);
       piece(b - trim, b, low, high, depth, frame);
       piece(a + trim, b - trim, high - trim, high, depth, frame);
       if (isDoor) {
         const thickness = Math.min(spec.leaf_thickness ?? 0.04, w.thickness);
-        piece(a + trim, b - trim, low + 0.008, high - trim, thickness, mat(spec.leaf_material, "veneer"));
+        const leafColor=w.exterior ? undefined : style?.trim==="veneer" ? "#b28760" : "#c4a984";
+        piece(a+trim,b-trim,low+.008,high-trim,thickness,mat(spec.leaf_material,"veneer",false,leafColor));
+        const lining=Math.min(.017,trim*.42);
+        const liningDepth=Math.max(0,(w.thickness-depth)/2);
+        for(const side of [-1,1]) if(liningDepth>.007){
+          const shift=side*(depth+liningDepth)/2;
+          piece(a,a+lining,low,high,liningDepth,frame,shift);
+          piece(b-lining,b,low,high,liningDepth,frame,shift);
+          piece(a+lining,b-lining,high-lining,high,liningDepth,frame,shift);
+        }
         if (w.exterior && !spec.leaf_material) {
           for (const side of [-1,1]) for (const fraction of [.25,.5,.75]) {
             const at=low+o.height*fraction;
             piece(a+trim,b-trim,at,at+.006,.002,mat(null,"metal"),side*(thickness/2+.001));
           }
         }
-        const latch = spec.hinge === "end" ? a + 2 * trim : b - 2 * trim;
-        const length = Math.min(0.1, (o.width - 2 * trim) / 4);
-        const h = low + Math.min(0.98, o.height * 0.55);
-        for (const side of [-1, 1]) piece(
-          Math.max(a + trim, latch - length),
-          Math.min(b - trim, latch + length),
-          h,
-          h + (spec.operation === "sliding" ? 0.1 : 0.025),
-          0.018,
-          mat(null, "metal", false, "#7c7b70"),
-          side * (thickness / 2 + 0.009)
-        );
+        const openWidth=o.width-2*trim;
+        if(openWidth<.18 || o.height<.5){mergeJoinery(group,pieces); continue;}
+        const rose=Math.min(.049,openWidth*.20,o.height*.18);
+        const inset=Math.min(.075,openWidth*.27);
+        const slides=spec.operation==="sliding";
+        const fromEnd=spec.hinge==="end";
+        const latch=fromEnd?a+trim+inset:b-trim-inset;
+        const h=low+Math.min(1.01,o.height*.54);
+        const metal=mat(null,"metal",false,"#8b8a82");
+        for(const side of [-1,1]){
+          const surface=thickness/2, projection=Math.min(.043,openWidth*.15);
+          piece(latch-rose/2,latch+rose/2,h-rose/2,h+rose/2,.009,metal,side*(surface+.0045));
+          if(slides || h+.011>=cap) continue;
+          piece(latch-.011,latch+.011,h-.010,h+.010,projection,metal,side*(surface+.006+projection/2));
+          const tip=latch+(fromEnd?1:-1)*Math.min(.109,openWidth*.37);
+          piece(Math.min(latch,tip)-.010,Math.max(latch,tip)+.010,h-.010,h+.010,.021,metal,
+            side*(surface+.006+projection));
+        }
       } else {
-        piece(a + trim, b - trim, low, low + trim, w.exterior ? w.thickness + .05 : depth, frame);
+        const sillHeight=Math.min(.025,trim*.62);
+        const sill=mat(null,"limestone",false,"#c0b7a7");
+        piece(a+trim,b-trim,low,low+sillHeight,w.exterior?w.thickness+.045:depth,sill);
+        piece(a+trim,b-trim,low+sillHeight,low+trim,depth,frame);
         const glass = piece(
           a + trim,
           b - trim,
@@ -106,6 +172,7 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
           piece(a + trim, b - trim, at - trim / 2, at + trim / 2, depth, frame);
         }
       }
+      mergeJoinery(group,pieces);
     }
   for (const f of plan.design.furniture ?? []) {
     if (f.height > cap || obstacles.some((o) => overlaps(o, f))) continue;

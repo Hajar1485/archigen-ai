@@ -24,6 +24,7 @@ const dimensions = {
   grass: [2.8, 2.8], soil: [1.4, 1.4], asphalt: [1.6, 1.6],
   plaster: [.8,.8], concrete: [1.5,1.5], paint: [.7,.7], metal: [.6,.6],
   wood: [2.8,.84], veneer: [.8,2.4], tile: [2.4,2.4], paver: [2.4,2.4], slate: [1.44,1.2],
+  porcelain: [1.2,1.2], stoneware: [2.4,2.4], walltile: [1.2,.8],
 };
 
 function pixel(kind, u, v, x, y) {
@@ -55,7 +56,7 @@ function pixel(kind, u, v, x, y) {
     value = .92 + .095*(fiber-.5) + .024*grain + .12*(hash(row,1,21)-.6) - (seam?.13:0);
     height = .16*fiber - (seam?.32:0);
     rough = .64;
-  } else if (kind === "tile" || kind === "paver" || kind === "slate") {
+  } else if (["tile","paver","slate","porcelain","stoneware","walltile"].includes(kind)) {
     const rows = kind==="paver"?8:kind==="slate"?6:4;
     const columns = kind==="slate"?5:4;
     const row = Math.floor(v*rows);
@@ -63,11 +64,11 @@ function pixel(kind, u, v, x, y) {
     const column = Math.floor(shifted);
     const across = fract(shifted), along = fract(v*rows);
     const joint = Math.min(across,1-across,along,1-along);
-    const bevel = clamp((joint-(kind==="paver"?.012:.008))*26);
+    const bevel = clamp((joint-(kind==="paver"?.012:.008))*(kind==="walltile"?75:26));
     const variation = kind==="slate" ? .044 : .07;
-    value = .93 + variation*(hash(column,row,61)-.5) + .034*(medium-.5) - .15*(1-bevel);
+    value = .93 + variation*(hash(column,row,61)-.5) + .034*(medium-.5) - (kind==="walltile"?.115:.15)*(1-bevel);
     height = bevel*.55 + (kind==="slate"? .08*Math.cos(across*Math.PI*2):0) + .12*fine;
-    rough = kind==="tile"?.64:kind==="slate"?.85:.88;
+    rough = {tile:.64,slate:.85,porcelain:.72,stoneware:.76,walltile:.53}[kind] ?? .88;
   } else if (kind === "limestone") {
     const bedding = noise(u,v,3,36,49);
     value = .91 + .12*(bedding-.5) + .09*(medium-.5);

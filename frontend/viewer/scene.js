@@ -6,6 +6,7 @@ import { daylightSky, daylightColor, sunDirection } from "./daylight.js";
 import { createSurfaceLibrary } from "./materials.js";
 import { buildRoof } from "./roof.js";
 import { buildEnvironment } from "./environment.js";
+import { roomBounds } from "./interior-layout.js";
 
 const complianceColors = {
   COMPLIANT: 0x248452, NON_COMPLIANT: 0xce372e, NOT_VERIFIABLE: 0xd38b26, NOT_APPLICABLE: 0x7c8594,
@@ -83,6 +84,7 @@ export class PlanScene {
       if (this.host.clientWidth && this.host.clientHeight) {
         this.camera.near=Math.max(.004,this.camera.position.distanceTo(this.controls.target)/250);
         this.camera.updateProjectionMatrix();
+        if(this.preset==="inside") this.updateDaylight();
         this.renderer.render(this.scene,this.camera);
         if(this.showStats) this.reportStats();
       }
@@ -202,6 +204,15 @@ export class PlanScene {
     this.sun.position.copy(this.sun.target.position).addScaledVector(direction, this.shadowSpan*1.8);
     this.updateDaylight();
     this.roof.root.visible=state.roof && !this.roof.warning;
+    const interior=this.model.interior;
+    interior.root.visible=state.details;
+    interior.ceiling.visible=state.roof && state.interior && !state.cut;
+    // Room ceilings still work when the exterior roof contour cannot be verified.
+    for(const panel of interior.ceiling.children) panel.castShadow=!this.roof.root.visible;
+    for(const [key,layer] of Object.entries(interior.layers)){
+      layer.group.visible=state[key];
+      layer.contact.visible=state.floors && state.realistic && !state.wire;
+    }
     this.axes.visible=state.axes;
     this.grid.visible=state.grid;
     this.grid.position.y=state.environment?Math.min(-.002,this.environment.layout.elevation+.036):this.bounds.min.y-.003;
@@ -255,12 +266,18 @@ export class PlanScene {
 
   updateDaylight() {
     const inside = this.realistic && this.preset==="inside";
-    this.renderer.toneMappingExposure = inside ? 1.24 : this.realistic ? .97 : 1;
+    const position=this.camera.position;
+    const room=inside && this.plan?.floors.find(room=>{
+      const [x,y,endX,endY]=roomBounds(room);
+      return position.x>=x && position.x<=endX && -position.z>=y && -position.z<=endY;
+    });
+    const daylight=this.model?.daylight.get(room?.id) ?? .48;
+    this.renderer.toneMappingExposure = inside ? 1.22-.12*daylight : this.realistic ? .97 : 1;
     this.ambient.color.set(this.realistic ? 0xe3edff : 0xf3f7ff);
-    this.ambient.groundColor.set(this.realistic ? 0xc6b7a2 : 0xc1b39c);
-    this.ambient.intensity = inside ? .96 : this.realistic ? .72 : 1.05;
+    this.ambient.groundColor.set(inside ? 0xdedbd2 : this.realistic ? 0xc6b7a2 : 0xc1b39c);
+    this.ambient.intensity = inside ? 1.32-.26*daylight : this.realistic ? .72 : 1.05;
     this.sun.color.set(this.realistic ? 0xfff1dd : 0xffedd5);
-    this.sun.intensity = this.realistic ? 3.05 : 2.5;
+    this.sun.intensity = inside ? 2.7 : this.realistic ? 3.05 : 2.5;
     this.sun.shadow.intensity = this.realistic ? .92 : 1;
   }
 

@@ -20,7 +20,7 @@ export function connectViewer(root) {
       ? "Abords et limites illustratifs, sans valeur cadastrale."
       : "Paysage illustratif sur l’emprise du terrain fourni.");
     if(state.style || state.roof) notes.push("Détails illustratifs, sans validation structurelle.");
-    if(state.details) notes.push("Menuiseries et finitions du plan ou de présentation.");
+    if(state.details) notes.push("Menuiseries et finitions du plan ou de présentation. Plafonds et plinthes illustratifs.");
     if(state.roof && !scene.roof.warning) {
       const source=scene.plan.design.roof?.provenance??"assumed";
       const origins={measured:"mesurée",extracted:"extraite",manual:"spécifiée",inferred:"inférée",
