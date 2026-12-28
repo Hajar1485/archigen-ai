@@ -27,6 +27,10 @@ plan_import/       Personne 2 : expose import_plan(image, known_dimension_m) -> 
 thermal/           préparation UCI, features depuis le plan, entraînement, prédiction
 api/               FastAPI : endpoints et branchement des modules
 frontend/          interface web (sans build)
+                   plan-import.js, import-ui.js, import.css : parcours guidé d’import d’image en quatre étapes
+                   (image, calibration à deux points avec zoom, vérification, publication)
+                   plan-drawing.js (calculs) et plan-render.js (SVG) : aperçu 2D « plan d’architecte »
+                   (portes avec débattement, fenêtres, mobilier indicatif, cotes, nord, échelle), export PNG/SVG
 data/              dataset UCI + plan d'exemple
 models/            modèles entraînés et métriques
 tests/             tests d'intégration et du module thermique

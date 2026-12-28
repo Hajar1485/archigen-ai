@@ -27,6 +27,12 @@ button:disabled { opacity:.5; cursor:wait; }
 .error { margin:12px 24px 0; padding:10px 14px; border:1px solid var(--err); color:var(--err); background:#fff3f2; border-radius:6px; }
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:0 16px; }
 .plan-view svg { width:100%; height:auto; max-height:460px; background:#fafbfc; border:1px solid var(--line); border-radius:6px; }
+.plan-view svg.architect { max-height:720px; background:#fff; }
+.plan-options { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; margin-bottom:8px; }
+.plan-options select { width:auto; margin:0; }
+.plan-options label { margin:0; }
+.plan-export { display:flex; gap:6px; margin-left:auto; }
+.plan-export button { margin:0; padding:5px 10px; font-size:.85rem; }
 .results { display:flex; gap:16px; margin:16px 0; flex-wrap:wrap; }
 .metric { flex:1; min-width:180px; border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
 .metric .v { font-size:30px; font-weight:700; }
@@ -37,24 +43,3 @@ th, td { border-bottom:1px solid var(--line); padding:5px 8px; text-align:right;
 th:first-child, td:first-child { text-align:left; }
 tr.sel td { font-weight:600; background:#eef4ff; }
 footer { text-align:center; color:var(--muted); font-size:12px; padding:20px; }
-.import-stage { position:relative; max-width:100%; margin:8px 0; background:#fff; border:1px solid var(--line); }
-.import-stage img { display:block; width:100%; height:auto; image-orientation:from-image; }
-.import-stage svg { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; }
-.import-toggle { display:flex; gap:8px; align-items:center; }
-.import-toggle input { width:auto; }
-#img-review { min-width:0; margin-top:10px; border:1px solid var(--line); border-radius:8px; }
-#img-review .row { flex-wrap:wrap; }
-#img-review legend { font-weight:600; }
-#img-guidance { margin:4px 0; }
-#img-tool-help { position:sticky; bottom:0; padding:8px; background:#eef4ff; color:#163464; }
-#img-diagnostics { max-height:9em; overflow:auto; }
-#img-overlay .uncertain { stroke:#b74900; stroke-width:2; stroke-dasharray:5 3; }
-.detection { fill-opacity:.24; stroke-width:1.2; }
-.detection-room { fill:#21a093; stroke:#167970; }
-.detection-outside { fill:#78a253; stroke:#577f38; }
-.detection-wall, .detection-railing { fill:#47669e; stroke:#3d5888; }
-.detection-door { fill:#bf621d; stroke:#a34613; }
-.detection-window { fill:#34b7e2; stroke:#08779d; }
-.detection-junction { fill:#b13174; }
-.scale-reference { stroke:#992457; stroke-width:2; }
-.scale-marker { fill:#ad2463; stroke:white; stroke-width:2; }

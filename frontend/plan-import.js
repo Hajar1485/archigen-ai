@@ -1,3 +1,8 @@
+// Parcours d'import d'une image de plan : image, calibration à deux points, vérification, publication.
+// La publication vers les vues 2D et 3D passe uniquement par publish(), après calibration et validation du serveur.
+import { MIN_GAP_PX, assumptions, calibrationState, clampView, detectionTitle, gapLabel, methodInfo, outline, plural,
+  splitDiagnostics, waitMessage, zoomAt } from "./import-ui.js";
+
 const SVG = "http://www.w3.org/2000/svg";
 const labels = { wall: "Mur", room: "Pièce", window: "Fenêtre", door: "Porte",
   outside: "Extérieur", railing: "Garde-corps" };
@@ -27,13 +32,155 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   let importWarnings = [];
   let history = [];
   const parent = $("img-parent"), exportButton = $("img-export");
+  const workspace = $("import-workspace"), stage = $("img-stage"), canvas = $("img-canvas");
+  let view = { k: 1, x: 0, y: 0 }, drag = null, suppressClick = false, shownDiagnostics = [], busyTimer;
+  const calibration = () => calibrationState(points, distance.validity.badInput ? "?" : distance.value);
+  const isPublished = () => !!validatedPlan && validatedPlan === getPlan();
+  const draftStale = () => !!result && fittedEdits !== undefined && fittedEdits !== JSON.stringify(edits);
+  function node(tag, text, attrs = {}) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value);
+    if (text !== undefined) element.textContent = text;
+    return element;
+  }
+
+  // ---------- zoom et déplacement : transformation CSS, la viewBox reste celle du raster orienté ----------
+  const viewSize = () => ({ width: canvas.offsetWidth, height: canvas.offsetHeight });
+  function setView(next) {
+    view = clampView(next, viewSize());
+    canvas.style.transform = view.k === 1 ? "" : `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+    stage.toggleAttribute("data-zoomed", view.k > 1);
+    $("img-zoom-level").textContent = Math.round(view.k * 100) + " %";
+    $("img-zoom-out").disabled = $("img-zoom-reset").disabled = view.k === 1;
+    redraw();
+  }
+  function zoomBy(factor, event) {
+    const size = viewSize(), box = canvas.getBoundingClientRect();
+    const at = event ? { x: event.clientX - (box.left - view.x), y: event.clientY - (box.top - view.y) }
+      : { x: size.width / 2, y: size.height / 2 };
+    const next = zoomAt(view, factor, at, size);
+    const changed = next.k !== view.k;
+    if (changed) setView(next);
+    return changed;
+  }
+  $("img-zoom-in").addEventListener("click", () => zoomBy(1.5));
+  $("img-zoom-out").addEventListener("click", () => zoomBy(1 / 1.5));
+  $("img-zoom-reset").addEventListener("click", () => setView({ k: 1, x: 0, y: 0 }));
+  window.addEventListener("resize", () => { if (dimensions) setView(view); });
+
+  // ---------- état lisible du parcours : étapes, calibration, méthode, verrou de publication ----------
+  function refreshUi() {
+    const cal = calibration(), published = isPublished(), stale = draftStale();
+    const accepted = !!result && (!review || ["automatic", "assisted"].includes(review.state));
+    const { errors, warnings } = splitDiagnostics(shownDiagnostics);
+    const errorCount = errors.reduce((sum, item) => sum + item.count, 0);
+    workspace.dataset.stage = !input.files.length ? "empty" : !dimensions ? "file" : !result ? "image" : published ? "published" : "review";
+    workspace.toggleAttribute("data-busy", busy);
+    $("img-drop").hidden = !!dimensions;
+
+    // Calibration : écart en pixels et blocage visible.
+    const scaleCard = workspace.querySelector('[data-card="scale"]');
+    scaleCard.dataset.cal = cal.code;
+    $("img-distance").textContent = gapLabel(cal.gap);
+    $("img-point-count").textContent = points.length + " / 2";
+    $("img-cal-hint").textContent = cal.message;
+    distance.setAttribute("aria-invalid", String(cal.invalidDistance));
+    overlay.classList.toggle("gap-short", cal.shortGap);
+
+    // Méthode réellement exécutée.
+    const method = methodInfo(result, mode.dataset.active);
+    $("img-method").hidden = !method;
+    if (method) {
+      $("img-method-title").textContent = method.title;
+      $("img-method-confidence").textContent = method.confidence;
+      $("img-method-detail").textContent = method.detail;
+    }
+
+    // Vérification : erreurs bloquantes et avertissements.
+    $("img-review-empty").hidden = !!result;
+    const summary = $("img-diag-summary");
+    summary.hidden = !result;
+    const badges = [];
+    if (errorCount) badges.push(node("span", plural(errorCount, "erreur bloquante", "erreurs bloquantes"), { class: "badge badge-error" }));
+    const warningCount = warnings.reduce((sum, item) => sum + item.count, 0);
+    if (warningCount) badges.push(node("span", plural(warningCount, "avertissement"), { class: "badge badge-warning" }));
+    if (stale) badges.push(node("span", "Brouillon non vérifié", { class: "badge badge-warning" }));
+    else if (result && !errorCount && accepted) badges.push(node("span", "Tracé cohérent", { class: "badge badge-ok" }));
+    else if (result && !errorCount && !accepted) badges.push(node("span", "Plan incomplet", { class: "badge badge-error" }));
+    summary.replaceChildren(...badges);
+
+    // Verrou de publication : raisons affichées, bouton d'action.
+    const reasons = [];
+    if (!dimensions) reasons.push(input.files.length ? "L’aperçu de l’image n’a pas pu être chargé." : "Chargez une image.");
+    else if (!result) reasons.push("Lancez l’analyse de l’image.");
+    else if (stale) reasons.push("Vérifiez le brouillon de corrections en pixels.");
+    else if (review?.state === "unsupported") reasons.push("Géométrie non prise en charge : passez au tracé manuel.");
+    else if (!accepted) reasons.push(errorCount ? `Corrigez ${plural(errorCount, "erreur bloquante", "erreurs bloquantes")} sur l’image.`
+      : "Complétez le tracé : le plan n’est pas encore cohérent.");
+    if (!cal.ready) reasons.push(`Donnez une cote valide : deux points distants d’au moins ${MIN_GAP_PX} px et une longueur en mètres.`);
+    const lock = $("img-lock");
+    lock.dataset.state = published ? "published" : reasons.length ? "locked" : "ready";
+    $("img-lock-title").textContent = published ? "Plan publié vers les vues 2D et 3D"
+      : reasons.length ? "Publication verrouillée" : "Prêt à publier";
+    $("img-lock-reasons").replaceChildren(...(published ? [] : reasons.length ? reasons
+      : ["Le serveur revalide la géométrie et la cote avant d’afficher le plan."]).map((text) => node("li", text)));
+    button.textContent = published ? "Republier le plan" : cal.ready ? "Valider et publier le plan" : result ? "Relancer l’analyse" : "Analyser l’image";
+    button.disabled = busy || cal.blocked;
+    button.title = cal.blocked ? cal.message : "";
+
+    $("img-published").hidden = !published;
+    // Le lien « Conformité » n'a de sens que si le panneau est affiché ou si un profil peut être choisi.
+    $("img-link-compliance").hidden = $("compliance-panel").hidden && !!$("reg-profile").closest("[hidden]");
+    if (published) {
+      const notices = importWarnings.length ? importWarnings : ["Aucun avertissement signalé par le serveur."];
+      $("img-warnings").replaceChildren(...notices.map((text) => node("li", text, { "data-severity": "warning" })));
+      $("img-assumptions").replaceChildren(...assumptions(validatedPlan).map((item) => {
+        const row = node("div"), term = node("dt", item.label + " : ");
+        term.append(node("span", item.value));
+        row.append(term, node("dd", item.note));
+        return row;
+      }));
+    }
+
+    // Légende : seules les familles réellement affichées.
+    const shown = { raw: !!result && showDetections.checked, fit: $("img-fit").checked && !!review?.geometry,
+      scale: points.length > 0, review: !!result && showDetections.checked && !!overlay.querySelector(".uncertain") };
+    const legend = $("img-legend");
+    for (const item of legend.children) item.hidden = !shown[item.dataset.layer];
+    legend.hidden = !Object.values(shown).some(Boolean);
+
+    // Étapes.
+    const steps = {
+      file: [dimensions ? "done" : "todo", dimensions ? input.files[0]?.name ?? "Image chargée" : "PNG ou JPEG"],
+      scale: [cal.ready ? "done" : cal.shortGap || cal.invalidDistance ? "blocked" : "todo",
+        cal.ready ? `${gapLabel(cal.gap)} = ${distance.value} m` : cal.shortGap ? "Écart trop court" : cal.invalidDistance ? "Cote invalide" : "Cote à deux points"],
+      review: [!result ? "todo" : stale ? "todo" : accepted ? "done" : "blocked",
+        !result ? "Tracé sur l’image" : stale ? "Brouillon à vérifier" : accepted ? (warningCount ? plural(warningCount, "avertissement") : "Tracé cohérent")
+          : errorCount ? plural(errorCount, "erreur bloquante", "erreurs bloquantes") : "À compléter"],
+      publish: [published ? "done" : "todo", published ? "Vues 2D et 3D à jour" : "Verrouillé"],
+    };
+    let current = Object.keys(steps).find((key) => steps[key][0] !== "done");
+    if (current === "scale" && result && !accepted) current = "review";     // réparer avant de calibrer
+    for (const item of $("img-steps").children) {
+      const [state, note] = steps[item.dataset.step];
+      item.dataset.state = state === "todo" && item.dataset.step === current ? "current" : state;
+      item.querySelector("[data-step-note]").textContent = note;
+      if (item.dataset.step === current) item.setAttribute("aria-current", "step"); else item.removeAttribute("aria-current");
+    }
+    for (const card of workspace.querySelectorAll("[data-card]"))
+      card.dataset.state = card.dataset.card === current ? "current" : "";
+  }
   function invalidateExport() {
     validatedPlan = null;
     exportButton.hidden = true;
     $("img-spaces").hidden = true;
+    refreshUi();
   }
   function changeCalibration() {
-    if (validatedPlan && validatedPlan === getPlan()) pendingImport(true);
+    if (validatedPlan && validatedPlan === getPlan()) {
+      pendingImport(true);
+      status.textContent = "Calibration modifiée : validez à nouveau pour republier le plan.";
+    }
     invalidateExport();
   }
   function publish(plan, warnings, presentation) {
@@ -53,6 +200,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       label.append(`Espace ${i + 1}`, field);
       return label;
     }));
+    refreshUi();
   }
   $("img-space-form").addEventListener("submit", async event => {
     event.preventDefault();
@@ -91,6 +239,12 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   $("img-previous").addEventListener("click", () => pendingImport(false));
   document.addEventListener("plan-changed", () => { invalidateExport(); pendingImport(false); });
   distance.addEventListener("input", changeCalibration);
+  $("img-link-thermal").addEventListener("click", () => document.querySelector('#tabs [data-tab="thermal"]').click());
+  $("img-link-compliance").addEventListener("click", (event) => {
+    if (!$("compliance-panel").hidden) return;
+    event.preventDefault();
+    status.textContent = "Conformité inactive : choisissez un profil réglementaire dans « Source du plan », puis relancez l’import.";
+  });
   exportButton.addEventListener("click", () => {
     if (!validatedPlan || getPlan() !== validatedPlan) { invalidateExport(); return; }
     const url = URL.createObjectURL(new Blob([JSON.stringify(validatedPlan, null, 2)], {type:"application/json"}));
@@ -164,6 +318,8 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     $("img-parent-control").hidden = !["window", "door"].includes(kind) || parent.length < 2;
     if (!$("img-parent-control").hidden && [...parent.options].some(o => o.value === wallIndex)) parent.value = wallIndex;
     const limit = review.max_edits;
+    $("img-edit-meter").max = limit;
+    $("img-edit-meter").value = edits.length;
     const cost = selected?.edited ? 0 : 1;
     const full = edits.length + cost > limit;
     const retain = $("img-fragments").checked ? fragments.length : 0;
@@ -294,7 +450,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
 
   function redraw() {
     overlay.replaceChildren();
-    if (!dimensions) return;
+    if (!dimensions) return refreshUi();
     const [width, height] = dimensions;
     overlay.setAttribute("viewBox", `0 0 ${width} ${height}`);
     if (result && showDetections.checked) {
@@ -309,21 +465,21 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
           path.style.strokeWidth = "3";
         }
         const title = shape("title", {});
-        title.textContent = candidate.edited ? labels[candidate.kind] + " · correction manuelle"
-          : !result.checkpoint_sha256 ? labels[candidate.kind] + " · tracé mesuré"
-          : `${labels[candidate.kind]} · ${candidate.label} · ${Math.round(candidate.score * 100)} %`;
+        title.textContent = detectionTitle(candidate, labels[candidate.kind], result);
         path.append(title);
         overlay.append(path);
       }
       for (const detection of result.junctions) {
         overlay.append(shape("circle", { cx: detection.point[0], cy: detection.point[1],
-          r: Math.max(width, height) / 500, class: "detection-junction" }));
+          r: Math.max(width, height) / 500 / Math.sqrt(view.k), class: "detection-junction" }));
       }
     }
     if ($("img-fit").checked && review?.geometry) {
+      // Espaces : remplissage par rectangle, contour sans les coutures entre rectangles accolés.
       for (const [x,y,xx,yy] of review.geometry.rooms)
-        overlay.append(shape("rect", {x,y,width:xx-x,height:yy-y,fill:"none",stroke:"#00744e",
-          "stroke-dasharray":"4 2","vector-effect":"non-scaling-stroke"}));
+        overlay.append(shape("rect", {x,y,width:xx-x,height:yy-y,class:"fit-space"}));
+      for (const [x1,y1,x2,y2] of outline(review.geometry.rooms))
+        overlay.append(shape("line", {x1,y1,x2,y2,class:"fit-outline","vector-effect":"non-scaling-stroke"}));
       function line([[x1,y1],[x2,y2]], stroke, width) {
         overlay.append(shape("line", {x1,y1,x2,y2,stroke,"stroke-width":width,"vector-effect":"non-scaling-stroke"}));
       }
@@ -337,7 +493,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
           "stroke-width":"3","vector-effect":"non-scaling-stroke"}));
       }
     }
-    const radius = Math.max(width, height) / 105;
+    const radius = Math.max(width, height) / 105 / view.k;     // taille constante à l'écran, quel que soit le zoom
     if (!reviewPanel.hidden && parent.value) {
       const [[x1,y1],[x2,y2]] = review.geometry.walls[Number(parent.value)];
       overlay.append(shape("line", {x1,y1,x2,y2,stroke:"#c00087","stroke-width":2,"vector-effect":"non-scaling-stroke"}));
@@ -348,10 +504,12 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       overlay.append(shape("line", { x1, y1, x2, y2, class: "scale-reference", "vector-effect": "non-scaling-stroke" }));
     }
     for (const [cx, cy] of points) {
-      overlay.append(shape("circle", { cx, cy, r: radius, class: "scale-marker", "vector-effect": "non-scaling-stroke" }));
+      overlay.append(shape("circle", { cx, cy, r: radius, class: "scale-marker", "fill-opacity": .35, "vector-effect": "non-scaling-stroke" }));
+      overlay.append(shape("circle", { cx, cy, r: radius / 6, class: "scale-center", fill: "#6d1040" }));   // point exact visé
     }
     if (cursor && overlay === document.activeElement)
       overlay.append(shape("circle", { cx: cursor[0], cy: cursor[1], r: radius / 2, class: "scale-marker" }));
+    refreshUi();
   }
 
   function selectPoint(point) {
@@ -437,14 +595,16 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
   }
 
   function diagnostics(items) {
-    const counts = new Map();
-    for (const item of items) counts.set(item.message, (counts.get(item.message) ?? 0) + 1);
-    $("img-diagnostics").replaceChildren(...[...counts].map(([message, count]) => {
-      const li = document.createElement("li");
-      li.textContent = count > 1 ? count + " × " + message : message;
+    shownDiagnostics = items;
+    const { errors, warnings } = splitDiagnostics(items);
+    const entry = (severity, heading) => ({ message, count }) => {
+      const li = node("li", undefined, { "data-severity": severity });
+      li.append(node("b", heading), count > 1 ? count + " × " + message : message);
       return li;
-    }));
+    };
+    $("img-diagnostics").replaceChildren(...errors.map(entry("error", "Bloquant")), ...warnings.map(entry("warning", "À vérifier")));
     $("img-diagnostics").hidden = !items.length;
+    refreshUi();
   }
 
   mode.addEventListener("change", () => {
@@ -482,6 +642,8 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     distance.value = "";
     diagnostics([]);
     if (fileUrl) URL.revokeObjectURL(fileUrl);
+    view = { k: 1, x: 0, y: 0 };
+    canvas.style.transform = "";
     $("img-stage").hidden = true;
     fileUrl = input.files[0] ? URL.createObjectURL(input.files[0]) : undefined;
     if (fileUrl) image.src = fileUrl;
@@ -492,15 +654,67 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     if (!fileUrl || image.src !== fileUrl) return;
     dimensions = [image.naturalWidth, image.naturalHeight];
     status.textContent = "Sélectionnez deux points de référence, ou analysez en pixels.";
+    canvas.style.setProperty("--ratio", dimensions[0] / dimensions[1]);
     $("img-stage").hidden = false;
-    redraw();
+    setView({ k: 1, x: 0, y: 0 });
     if (mode.value === "trace") submit(true);
   });
+  image.addEventListener("error", () => {
+    if (!fileUrl || image.src !== fileUrl) return;
+    status.textContent = "Aperçu impossible : ce fichier n’est pas une image PNG ou JPEG lisible.";
+    refreshUi();
+  });
+  // Dépôt d'un fichier sur la zone d'accueil.
+  const drop = $("img-drop");
+  for (const type of ["dragenter", "dragover"]) drop.addEventListener(type, event => {
+    event.preventDefault(); drop.classList.add("dragover");
+  });
+  for (const type of ["dragleave", "drop"]) drop.addEventListener(type, () => drop.classList.remove("dragover"));
+  drop.addEventListener("drop", event => {
+    event.preventDefault();
+    const file = [...event.dataTransfer.files].find(f => ["image/png", "image/jpeg"].includes(f.type));
+    if (!file || busy) { status.textContent = "Déposez une image PNG ou JPEG."; return; }
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // Glisser déplace l'image agrandie ; un clic sans déplacement place un point.
+  overlay.addEventListener("pointerdown", event => {
+    if (event.button === 0) drag = { id: event.pointerId, x: event.clientX, y: event.clientY, view, moved: false };
+  });
+  overlay.addEventListener("pointermove", event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved) {
+      if (view.k === 1 || Math.hypot(dx, dy) < 5) return;
+      drag.moved = true;
+      overlay.setPointerCapture(event.pointerId);
+      stage.toggleAttribute("data-panning", true);
+    }
+    setView({ k: view.k, x: drag.view.x + dx, y: drag.view.y + dy });
+  });
+  for (const type of ["pointerup", "pointercancel"]) overlay.addEventListener(type, event => {
+    if (drag?.id !== event.pointerId) return;
+    if (drag.moved) {                       // le clic qui suit un déplacement ne place pas de point
+      suppressClick = true;
+      setTimeout(() => { suppressClick = false; }, 0);
+    }
+    stage.removeAttribute("data-panning");
+    drag = null;
+  });
+  overlay.addEventListener("wheel", event => {
+    if (!dimensions) return;
+    // La page ne défile que si la molette réduit une image déjà affichée en entier.
+    if (zoomBy(Math.exp(-event.deltaY * 0.0015), event) || event.deltaY < 0 || view.k > 1) event.preventDefault();
+  }, { passive: false });
   overlay.addEventListener("click", event => {
+    if (suppressClick) { suppressClick = false; return; }
     if (!dimensions || busy) return;
-    const transform = overlay.getScreenCTM();
-    if (!transform) return;
-    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+    const box = overlay.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    // Coordonnées du raster orienté : la viewBox native couvre exactement le cadre de l'image, zoom compris.
+    const p = { x: (event.clientX - box.left) / box.width * dimensions[0], y: (event.clientY - box.top) / box.height * dimensions[1] };
     if (p.x >= 0 && p.y >= 0 && p.x <= dimensions[0] && p.y <= dimensions[1]) selectPoint([p.x, p.y]);
   });
   overlay.addEventListener("keydown", event => {
@@ -510,12 +724,18 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
       stopDrawing(); refreshReview(); redraw(); scheduleWallCheck();
       return;
     }
+    if (["+", "=", "-", "0"].includes(event.key)) {
+      event.preventDefault();
+      if (event.key === "0") setView({ k: 1, x: 0, y: 0 });
+      else zoomBy(event.key === "-" ? 1 / 1.5 : 1.5);
+      return;
+    }
     if (!directions[event.key] && event.key !== "Enter") return;
     event.preventDefault();
     cursor ??= dimensions.map(length => length / 2);
     if (event.key === "Enter") selectPoint([...cursor]);
     else {
-      const step = event.shiftKey ? 20 : 2;
+      const step = (event.shiftKey ? 20 : 2) / Math.min(view.k, 4);     // pas plus fin quand l'image est agrandie
       cursor = cursor.map((c, i) => Math.min(dimensions[i], Math.max(0, c + directions[event.key][i] * step)));
       redraw();
     }
@@ -530,6 +750,7 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     redraw();
   });
   showDetections.addEventListener("change", redraw);
+  document.addEventListener("plan-changed", refreshUi);
   window.addEventListener("pagehide", event => {
     if (!event.persisted && fileUrl) URL.revokeObjectURL(fileUrl);
   });
@@ -546,6 +767,10 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     if (!previewOnly && ((points.length || distance.value)
                          && (points.length !== 2 || !(distance.valueAsNumber > 0)))) {
       status.textContent = "Indiquez les deux points et une distance positive en mètres.";
+      return;
+    }
+    if (!previewOnly && calibration().shortGap) {
+      status.textContent = `Les deux points doivent être distants d’au moins ${MIN_GAP_PX} px.`;
       return;
     }
     const form = new FormData();
@@ -578,6 +803,16 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
     reviewPanel.disabled = true;
     distance.disabled = true;
     status.textContent = "Analyse du plan en cours…";
+    const started = Date.now();
+    const tick = () => {
+      const seconds = Math.floor((Date.now() - started) / 1000);
+      $("img-busy-timer").textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    };
+    $("img-busy-detail").textContent = edits.length ? "Vérification des corrections sur l’image." : waitMessage(mode.value);
+    $("img-busy").hidden = false;
+    stage.setAttribute("aria-busy", "true");
+    tick();
+    busyTimer = setInterval(tick, 1000);
     diagnostics([]);
     try {
       const response = await api("/api/plan/import", { method: "POST", body: form });
@@ -625,12 +860,17 @@ export function connectPlanImport({ api, setPlan, getPlan, showWarnings, showErr
         showError(error.message);
       }
     } finally {
+      clearInterval(busyTimer);
+      $("img-busy").hidden = true;
+      stage.removeAttribute("aria-busy");
       busy = button.disabled = false;
       mode.disabled = false;
       input.disabled = false;
       reviewPanel.disabled = false;
       distance.disabled = false;
       reset.disabled = !points.length;
+      refreshUi();
     }
   }
+  refreshUi();
 }
