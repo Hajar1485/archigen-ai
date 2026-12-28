@@ -192,11 +192,18 @@ class GenerateRequest(BaseModel):
     text: str = Field(min_length=3, max_length=4000)
     regulatory_profile: Selection | None = None
     regulatory_context: GenerationContext | None = None
+    site: dict | None = None
 
 
 @app.post("/api/plan/generate")
 def plan_generate(req: GenerateRequest):
     """Texte -> plan 2D (module Personne 1)."""
+    if req.site is not None:
+        fn = modules.load("planner", entrypoint="generate_site_plan")
+        try:
+            return module_result(fn, "generated", req.text, req.site)
+        except (ValueError, KeyError, TypeError) as exc:
+            return error(422, "invalid_site", str(exc))
     if req.regulatory_profile == Selection.ECONOMIC:
         context = req.regulatory_context or GenerationContext()
         if not context.applicability_reference:

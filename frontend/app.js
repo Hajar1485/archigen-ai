@@ -206,10 +206,12 @@ function showWait(button, box, timer) {
 $("btn-generate").onclick = (e) => guarded(e.target, async () => {
   const description = $("nl-text").value;
   const options = compliance.requestOptions("generated");
+  const site = window.archigenSite?.();
   const stopWait = showWait(e.target, $("gen-status"), $("gen-timer"));
   try {
-    const r = await postJSON("/api/plan/generate", {text:description, ...options});
+    const r = await postJSON("/api/plan/generate", {text:description, ...options, ...(site && {site})});
     setPlan(r.plan, {regulation:r.regulation, description, source:"generated"});
+    if (site) window.archigenOutline(site);
     showWarnings(r.warnings);
   } catch (error) {
     compliance.showFailure(error.payload, description);
