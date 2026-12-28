@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="viewer/viewer.css">
 <link rel="stylesheet" href="compliance.css">
+<link rel="stylesheet" href="import.css">
 <link rel="icon" href="data:,">
 <script type="importmap">
 {"imports":{"three":"./assets/three/three.module.js","three/addons/controls/OrbitControls.js":"./assets/three/OrbitControls.js"}}
@@ -83,6 +84,175 @@
       <small class="viewer-note" data-provenance></small>
       <div class="viewer-footer">Glisser pour tourner · Clic droit pour déplacer · Molette pour zoomer · Cliquer sur un sol pour lire sa surface</div>
     </section>
+    <section id="import-workspace" class="panel import-workspace" data-stage="empty" aria-labelledby="import-title">
+      <header class="import-head">
+        <div class="import-intro">
+          <p class="eyebrow">Import d’image</p>
+          <h2 id="import-title">Reconstruire un plan à partir d’une image</h2>
+          <p class="muted">Quatre étapes : charger l’image, donner une cote, vérifier le tracé, publier vers les vues 2D et 3D.</p>
+        </div>
+        <ol id="img-steps" class="import-steps" aria-label="Étapes de l’import">
+          <li data-step="file" data-state="current"><span class="step-index" aria-hidden="true">1</span>
+            <span class="step-text"><strong>Importer</strong><small data-step-note>PNG ou JPEG</small></span></li>
+          <li data-step="scale" data-state="todo"><span class="step-index" aria-hidden="true">2</span>
+            <span class="step-text"><strong>Calibrer</strong><small data-step-note>Cote à deux points</small></span></li>
+          <li data-step="review" data-state="todo"><span class="step-index" aria-hidden="true">3</span>
+            <span class="step-text"><strong>Vérifier</strong><small data-step-note>Tracé sur l’image</small></span></li>
+          <li data-step="publish" data-state="todo"><span class="step-index" aria-hidden="true">4</span>
+            <span class="step-text"><strong>Publier</strong><small data-step-note>Vues 2D et 3D</small></span></li>
+        </ol>
+      </header>
+
+      <div class="import-body">
+        <div class="import-canvas-column">
+          <div class="import-toolbar" id="img-toolbar">
+            <div class="import-layers" role="group" aria-label="Calques affichés sur l’image">
+              <label class="import-toggle chip"><input id="img-detections" type="checkbox" checked> Détections brutes</label>
+              <label id="img-fit-control" class="chip" hidden><input id="img-fit" type="checkbox"> Géométrie ajustée</label>
+            </div>
+            <div class="import-zoom" role="group" aria-label="Zoom de l’image">
+              <button type="button" class="icon" id="img-zoom-out" aria-label="Réduire" title="Réduire (touche −)">−</button>
+              <output id="img-zoom-level" aria-live="off">100 %</output>
+              <button type="button" class="icon" id="img-zoom-in" aria-label="Agrandir" title="Agrandir (touche +)">+</button>
+              <button type="button" class="secondary" id="img-zoom-reset" title="Voir toute l’image (touche 0)">Ajuster</button>
+            </div>
+          </div>
+          <label id="img-drop" class="import-drop" for="img-file">
+            <strong>Déposez une image de plan ici</strong>
+            <span>ou cliquez pour la choisir · PNG ou JPEG, 15 Mo au plus</span>
+            <span class="muted">Un plan de plain-pied, droit et lisible, avec au moins une cote connue.</span>
+          </label>
+          <div id="img-stage" class="import-stage" hidden>
+            <div id="img-canvas" class="import-canvas">
+              <img id="img-preview" alt="Aperçu du plan importé" draggable="false">
+              <svg id="img-overlay" tabindex="0" aria-label="Calibration et corrections. Flèches pour déplacer le curseur, Entrée pour placer un point, Échap pour annuler, + et − pour zoomer." aria-describedby="img-tool-help"></svg>
+            </div>
+            <div id="img-busy" class="import-busy" hidden>
+              <span class="spinner" aria-hidden="true"></span>
+              <strong>Analyse en cours… <span id="img-busy-timer"></span></strong>
+              <span id="img-busy-detail"></span>
+            </div>
+          </div>
+          <p id="img-tool-help" role="status" hidden></p>
+          <p class="import-hint muted" id="img-canvas-hint">Molette pour zoomer · glisser pour déplacer · cliquer pour placer un point · flèches et Entrée au clavier</p>
+          <ul id="img-legend" class="import-legend" aria-label="Légende" hidden>
+            <li data-layer="raw"><span class="swatch swatch-wall"></span>Mur détecté</li>
+            <li data-layer="raw"><span class="swatch swatch-door"></span>Porte</li>
+            <li data-layer="raw"><span class="swatch swatch-window"></span>Fenêtre</li>
+            <li data-layer="raw"><span class="swatch swatch-room"></span>Pièce</li>
+            <li data-layer="fit"><span class="swatch line line-wall"></span>Mur ajusté</li>
+            <li data-layer="fit"><span class="swatch line line-door"></span>Baie de porte</li>
+            <li data-layer="fit"><span class="swatch line line-window"></span>Baie de fenêtre</li>
+            <li data-layer="fit"><span class="swatch swatch-space"></span>Espace (pièces accolées réunies, sans cloison aux coutures)</li>
+            <li data-layer="scale"><span class="swatch line line-scale"></span>Cote de calibration</li>
+            <li data-layer="review"><span class="swatch line line-uncertain"></span>À vérifier</li>
+          </ul>
+        </div>
+
+        <aside class="import-side" aria-label="Étapes de l’import">
+          <section class="import-card" data-card="file">
+            <h3><span class="step-index" aria-hidden="true">1</span>Image et méthode</h3>
+            <input type="file" id="img-file" accept="image/png,image/jpeg" aria-label="Image du plan (PNG ou JPEG)">
+            <label for="img-mode">Lecture du dessin</label>
+            <select id="img-mode">
+              <option value="auto">Automatique (OpenCV, puis CubiCasa5K si besoin)</option>
+              <option value="bands">Suivre les traits du dessin (OpenCV)</option>
+              <option value="cnn">Autre détection (CubiCasa5K)</option>
+              <option value="trace">Tracer sur l’image à partir de zéro</option>
+            </select>
+            <div id="img-method" class="import-method" hidden>
+              <p class="method-label">Méthode exécutée</p>
+              <p><strong id="img-method-title"></strong></p>
+              <p id="img-method-confidence" class="muted"></p>
+              <p id="img-method-detail" class="mono muted"></p>
+            </div>
+          </section>
+
+          <section class="import-card" data-card="scale">
+            <h3><span class="step-index" aria-hidden="true">2</span>Calibration métrique</h3>
+            <p class="muted">Cliquez les deux extrémités d’une cote longue, puis saisissez sa longueur. Zoomez pour viser juste.</p>
+            <dl class="import-readout">
+              <div><dt>Écart mesuré</dt><dd><output id="img-distance">—</output></dd></div>
+              <div><dt>Points</dt><dd><output id="img-point-count">0 / 2</output></dd></div>
+            </dl>
+            <label for="img-dim">Distance réelle entre les deux points (m)</label>
+            <input type="number" id="img-dim" step="any" min="0" placeholder="Ex. 3,50" inputmode="decimal" aria-describedby="img-cal-hint">
+            <p id="img-cal-hint" class="import-cal-hint" role="status"></p>
+            <button id="img-reset" type="button" class="secondary" disabled>Effacer les points</button>
+          </section>
+
+          <section class="import-card" data-card="review">
+            <h3><span class="step-index" aria-hidden="true">3</span>Vérification sur l’image</h3>
+            <p id="img-review-empty" class="muted">Lancez l’analyse pour comparer le tracé à l’image.</p>
+            <div id="img-diag-summary" class="import-badges" hidden>
+              <span id="img-error-count" class="badge badge-error"></span>
+              <span id="img-warning-count" class="badge badge-warning"></span>
+            </div>
+            <ul id="img-diagnostics" class="import-diagnostics" hidden></ul>
+            <button type="button" id="img-open-review" class="secondary" hidden>Corriger les détections</button>
+            <fieldset id="img-review" hidden>
+              <legend id="img-review-title">Corriger les détections sur l’image</legend>
+              <p id="img-guidance" role="status"></p>
+              <button type="button" class="secondary" id="img-pick">Sélectionner sur le plan</button>
+              <label for="img-target">Élément à corriger</label>
+              <select id="img-target"></select>
+              <label id="img-parent-control" hidden>Mur de la baie
+                <select id="img-parent"></select>
+              </label>
+              <label id="img-fragments-control" hidden>
+                <input type="checkbox" id="img-fragments">
+                <span id="img-fragments-label"></span>
+              </label>
+              <div class="row">
+                <button type="button" id="img-draw">Tracer le rectangle</button>
+                <button type="button" class="secondary" id="img-confirm-opening" hidden>Confirmer cette baie</button>
+                <button type="button" class="secondary" id="img-confirm-split" hidden>Confirmer la division</button>
+                <button type="button" id="img-extend" hidden>Ajuster une extrémité</button>
+                <button type="button" id="img-split-x" hidden>Diviser verticalement</button>
+                <button type="button" id="img-split-y" hidden>Diviser horizontalement</button>
+                <button type="button" class="secondary danger" id="img-remove">Écarter la détection</button>
+                <button type="button" class="secondary" id="img-undo">Annuler la dernière correction</button>
+              </div>
+              <div class="import-quota"><progress id="img-edit-meter" max="128" value="0" aria-label="Corrections utilisées"></progress></div>
+              <p id="img-edits" class="muted" role="status"></p>
+              <button id="img-check" type="button" class="secondary">Vérifier les corrections en pixels</button>
+            </fieldset>
+          </section>
+
+          <section class="import-card" data-card="publish">
+            <h3><span class="step-index" aria-hidden="true">4</span>Publication</h3>
+            <div id="img-lock" class="import-lock" data-state="locked">
+              <strong id="img-lock-title">Publication verrouillée</strong>
+              <ul id="img-lock-reasons"></ul>
+            </div>
+            <div class="row import-actions">
+              <button id="btn-import" type="button">Analyser l’image</button>
+            </div>
+            <p id="img-status" class="muted" role="status"></p>
+            <div id="img-published" hidden>
+              <h4>Avertissements non bloquants</h4>
+              <ul id="img-warnings" class="import-diagnostics"></ul>
+              <h4>Hypothèses affichées en 3D</h4>
+              <dl id="img-assumptions" class="import-assumptions"></dl>
+              <div class="import-links">
+                <button type="button" id="img-export" class="secondary" hidden>Télécharger le JSON métrique validé</button>
+                <a href="#plan-view" id="img-link-2d">Plan 2D</a>
+                <a href="#viewer-title" id="img-link-3d">Maquette 3D</a>
+                <button type="button" class="link" id="img-link-thermal">Estimation thermique</button>
+                <a href="#compliance-panel" id="img-link-compliance">Conformité</a>
+              </div>
+            </div>
+            <details id="img-spaces" hidden>
+              <summary>Nommer les espaces</summary>
+              <form id="img-space-form">
+                <div id="img-space-names"></div>
+                <button type="submit">Enregistrer les noms</button>
+              </form>
+            </details>
+          </section>
+        </aside>
+      </div>
+    </section>
     <div class="cols">
       <div class="panel">
         <h2>Source du plan</h2>
@@ -124,65 +294,7 @@
         <button id="btn-generate">Générer le plan</button>
         <p id="gen-status" class="muted" role="status" hidden>Génération en cours… <span id="gen-timer" aria-hidden="true"></span></p>
 
-        <label for="img-file">Importer un plan (PNG ou JPEG)</label>
-        <input type="file" id="img-file" accept="image/png,image/jpeg">
-        <label for="img-mode">Lecture du dessin</label>
-        <select id="img-mode">
-          <option value="auto">Automatique</option>
-          <option value="bands">Suivre les traits du dessin</option>
-          <option value="cnn">Autre détection (CubiCasa)</option>
-          <option value="trace">Tracer sur l’image à partir de zéro</option>
-        </select>
-        <div id="img-stage" class="import-stage" hidden>
-          <img id="img-preview" alt="Aperçu du plan importé">
-          <svg id="img-overlay" tabindex="0" aria-label="Calibration et corrections. Flèches pour déplacer le curseur, Entrée pour placer un point, Échap pour annuler." aria-describedby="img-tool-help"></svg>
-        </div>
-        <p id="img-tool-help" role="status" hidden></p>
-        <label for="img-dim">Distance réelle entre les deux points (m)</label>
-        <input type="number" id="img-dim" step="any" min="0" placeholder="Ex. 3,50">
-        <div class="row import-actions">
-          <button id="btn-import" type="button">Analyser / importer</button>
-          <button id="img-reset" type="button" class="secondary" disabled>Effacer les points</button>
-        </div>
-        <label class="import-toggle"><input id="img-detections" type="checkbox" checked> Superposer les détections</label>
-        <label id="img-fit-control" hidden><input id="img-fit" type="checkbox"> Voir les pièces, murs et baies ajustés en pixels</label>
-        <p id="img-status" class="muted" role="status"></p>
-        <ul id="img-diagnostics" class="warnings" hidden></ul>
-        <button type="button" id="img-open-review" class="secondary" hidden>Corriger les détections</button>
-        <fieldset id="img-review" hidden>
-          <legend id="img-review-title">Corriger les détections sur l’image</legend>
-          <p id="img-guidance" role="status"></p>
-          <button type="button" class="secondary" id="img-pick">Sélectionner sur le plan</button>
-          <label for="img-target">Élément à corriger</label>
-          <select id="img-target"></select>
-          <label id="img-parent-control" hidden>Mur de la baie
-            <select id="img-parent"></select>
-          </label>
-          <label id="img-fragments-control" hidden>
-            <input type="checkbox" id="img-fragments">
-            <span id="img-fragments-label"></span>
-          </label>
-          <div class="row">
-            <button type="button" id="img-draw">Tracer le rectangle</button>
-            <button type="button" class="secondary" id="img-confirm-opening" hidden>Confirmer cette baie</button>
-            <button type="button" class="secondary" id="img-confirm-split" hidden>Confirmer la division</button>
-            <button type="button" id="img-extend" hidden>Ajuster une extrémité</button>
-            <button type="button" id="img-split-x" hidden>Diviser verticalement</button>
-            <button type="button" id="img-split-y" hidden>Diviser horizontalement</button>
-            <button type="button" class="secondary" id="img-remove">Écarter la détection</button>
-            <button type="button" class="secondary" id="img-undo">Annuler la dernière correction</button>
-          </div>
-          <p id="img-edits" class="muted" role="status"></p>
-          <button id="img-check" type="button" class="secondary">Vérifier les corrections en pixels</button>
-        </fieldset>
-        <button type="button" id="img-export" class="secondary" hidden>Télécharger le JSON métrique validé</button>
-        <details id="img-spaces" hidden>
-          <summary>Nommer les espaces</summary>
-          <form id="img-space-form">
-            <div id="img-space-names"></div>
-            <button type="submit">Enregistrer les noms</button>
-          </form>
-        </details>
+        <p class="muted source-note">Pour partir d’une image de plan, utilisez le parcours d’import ci-dessus.</p>
 
         <label>Ou charger un fichier plan JSON</label>
         <input type="file" id="plan-file" accept="application/json,.json">
@@ -196,6 +308,18 @@
       <div class="plan-results">
         <div class="panel">
           <h2>Aperçu 2D</h2>
+          <div class="plan-options">
+            <label for="plan-style">Rendu</label>
+            <select id="plan-style">
+              <option value="architecte">Plan d’architecte</option>
+              <option value="schema">Schéma (rectangles)</option>
+            </select>
+            <label><input type="checkbox" id="plan-furniture" checked> Mobilier indicatif</label>
+            <span class="plan-export">
+              <button type="button" class="secondary" id="plan-export-png">Télécharger PNG</button>
+              <button type="button" class="secondary" id="plan-export-svg">Télécharger SVG</button>
+            </span>
+          </div>
           <div id="plan-view" class="plan-view"><p class="muted">Aucun plan chargé.</p></div>
           <div id="plan-info" class="muted"></div>
           <ul id="plan-warnings" class="warnings" hidden></ul>

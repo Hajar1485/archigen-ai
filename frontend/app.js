@@ -2,6 +2,7 @@
 import { connectViewer } from "./viewer/controller.js";
 import { connectPlanImport } from "./plan-import.js";
 import { connectCompliance } from "./compliance.js";
+import { drawArchitectPlan, serializePlan } from "./plan-render.js";
 const $ = (id) => document.getElementById(id);
 const releaseViewer = connectViewer($("view3d"));
 window.addEventListener("pagehide", e => { if (!e.persisted) releaseViewer(); });
@@ -82,7 +83,9 @@ function showWarnings(list = []) {
   ul.hidden = list.length === 0;
 }
 
+let outlinedSite = null;   // terrain dessiné du plan affiché (terrain.js), retracé après chaque nouveau rendu 2D
 function setPlan(plan, presentation) {
+  outlinedSite = null;
   $("viewer-example").value = "";
   showWarnings();
   currentPlan = plan;
@@ -123,7 +126,48 @@ function roomLabel(svg, r) {
   svg.append(text);
 }
 
+// Aperçu 2D : plan d'architecte (plan-render.js) ou schéma en rectangles.
 function renderPlan(plan) {
+  if ($("plan-style").value === "architecte")
+    $("plan-view").replaceChildren(drawArchitectPlan(plan, { furniture: $("plan-furniture").checked }));
+  else renderSchema(plan);
+}
+for (const id of ["plan-style", "plan-furniture"]) $(id).addEventListener("change", () => {
+  $("plan-furniture").disabled = $("plan-style").value !== "architecte";
+  if (!currentPlan) return;
+  renderPlan(currentPlan);
+  if (outlinedSite) window.archigenOutline?.(outlinedSite);
+  document.dispatchEvent(new CustomEvent("plan-redrawn", { detail: currentPlan }));   // la conformité repose ses surlignages
+});
+
+// Téléchargement du plan affiché : SVG autonome, ou PNG rendu depuis ce SVG.
+function savePlan(blob, extension) {
+  const link = el("a", { href: URL.createObjectURL(blob), download: `${currentPlan?.plan_id || "plan"}.${extension}` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+function exportPlan(kind) {
+  const svg = $("plan-view").querySelector("svg");
+  if (!svg) return showError("Chargez ou générez d'abord un plan.");
+  const { text, width, height } = serializePlan(svg, kind === "png" ? 2400 : 1600);
+  const blob = new Blob([text], { type: "image/svg+xml;charset=utf-8" });
+  if (kind === "svg") return savePlan(blob, "svg");
+  const image = new Image(), url = URL.createObjectURL(blob);
+  image.onload = () => {
+    const canvas = el("canvas", { width, height }), context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(image, 0, 0, width, height);
+    URL.revokeObjectURL(url);
+    canvas.toBlob((png) => savePlan(png, "png"), "image/png");
+  };
+  image.onerror = () => { URL.revokeObjectURL(url); showError("Export PNG impossible dans ce navigateur : utilisez l'export SVG."); };
+  image.src = url;
+}
+$("plan-export-svg").onclick = () => exportPlan("svg");
+$("plan-export-png").onclick = () => exportPlan("png");
+
+function renderSchema(plan) {
   const xs = plan.rooms.flatMap((r) => [r.x, r.x + r.w]);
   const ys = plan.rooms.flatMap((r) => [r.y, r.y + r.h]);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -211,6 +255,7 @@ $("btn-generate").onclick = (e) => guarded(e.target, async () => {
   try {
     const r = await postJSON("/api/plan/generate", {text:description, ...options, ...(site && {site})});
     setPlan(r.plan, {regulation:r.regulation, description, source:"generated"});
+    outlinedSite = site ?? null;
     if (site) window.archigenOutline(site);
     showWarnings(r.warnings);
   } catch (error) {

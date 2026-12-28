@@ -91,7 +91,11 @@ window.archigenOutline = (site) => {
   if (!view) return;
   const xs = site.cells.map((c) => c[0]), ys = site.cells.map((c) => c[1]), ox = Math.min(...xs), oy = Math.min(...ys);
   const w = Math.max(...xs) + 1 - ox, h = Math.max(...ys) + 1 - oy;
-  view.setAttribute("viewBox", `-1 ${-h-1} ${w+2} ${h+2}`);
-  for (const b of site.boundaries) view.append(make("line", { x1: b.x1-ox, y1: -(b.y1-oy), x2: b.x2-ox, y2: -(b.y2-oy), stroke: b.type === "Surface" ? "#1f6feb" : "#b4532a", "stroke-width": .15, "stroke-dasharray": ".4 .2" }));
+  // Agrandit le cadre pour montrer tout le terrain, sans rogner les cotes, le nord et l'échelle du plan d'architecte.
+  const [vx, vy, vw, vh] = (view.getAttribute("viewBox") || `-1 ${-h-1} ${w+2} ${h+2}`).split(/[ ,]+/).map(Number);
+  const x0 = Math.min(vx, -1), y0 = Math.min(vy, -h-1), x1 = Math.max(vx + vw, w+1), y1 = Math.max(vy + vh, 1);
+  view.setAttribute("viewBox", `${x0} ${y0} ${x1-x0} ${y1-y0}`);
+  view.querySelectorAll("[data-site-outline]").forEach((line) => line.remove());
+  for (const b of site.boundaries) view.append(make("line", { x1: b.x1-ox, y1: -(b.y1-oy), x2: b.x2-ox, y2: -(b.y2-oy), stroke: b.type === "Surface" ? "#1f6feb" : "#b4532a", "stroke-width": .15, "stroke-dasharray": ".4 .2", "data-site-outline": b.type }));
 };
 draw();
