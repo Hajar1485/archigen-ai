@@ -65,6 +65,35 @@ $("tabs").addEventListener("click", (e) => {
   if (tab === "quality") loadMetrics();
 });
 
+// Point de départ : un seul panneau source affiché à la fois (décrire, importer une image, charger un JSON).
+function selectSource(name) {
+  for (const tab of $("source-tabs").children) {
+    const active = tab.dataset.source === name;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    $("source-" + tab.dataset.source).hidden = !active;
+  }
+}
+$("source-tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-source]");
+  if (tab) selectSource(tab.dataset.source);
+});
+$("source-tabs").addEventListener("keydown", (e) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!step) return;
+  const tabs = [...$("source-tabs").children], next = tabs[(tabs.indexOf(document.activeElement) + step + tabs.length) % tabs.length];
+  selectSource(next.dataset.source);
+  next.focus();
+});
+// Un exemple de description remplit le champ ; l'utilisateur lance lui-même la génération.
+$("nl-examples").addEventListener("click", (e) => {
+  if (e.target.tagName !== "BUTTON") return;
+  $("nl-text").value = e.target.textContent;
+  $("nl-text").focus();
+});
+// Choisir une image ouvre le parcours d'import, d'où qu'elle vienne.
+$("img-file").addEventListener("change", (e) => { if (e.target.files.length) selectSource("image"); });
+
 async function loadStatus() {
   const box = $("status");
   box.replaceChildren();
@@ -167,6 +196,20 @@ function exportPlan(kind) {
 }
 $("plan-export-svg").onclick = () => exportPlan("svg");
 $("plan-export-png").onclick = () => exportPlan("png");
+// Export BIM : le serveur construit le fichier IFC4 à partir du plan courant.
+$("plan-export-ifc").onclick = (e) => guarded(e.target, async () => {
+  if (!currentPlan) throw new Error("Chargez ou générez d'abord un plan.");
+  const plan = currentPlan;
+  const resp = await fetch("/api/plan/export/ifc", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(plan) })
+    .catch(() => { throw new Error("Serveur injoignable. Vérifiez que l'API est lancée."); });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => null);
+    throw new Error(body?.error?.message || `Export IFC impossible (erreur ${resp.status}).`);
+  }
+  const link = el("a", { href: URL.createObjectURL(await resp.blob()), download: `${plan.plan_id || "plan"}.ifc` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
 
 function renderSchema(plan) {
   const xs = plan.rooms.flatMap((r) => [r.x, r.x + r.w]);
@@ -219,6 +262,16 @@ function readPlanField() {
 }
 
 $("btn-example").onclick = (e) => guarded(e.target, async () => setPlan(await api("/api/plan/example")));
+// Enregistre le contenu de la zone « Plan JSON » tel qu'il est affiché, s'il s'agit bien de JSON.
+$("btn-save-json").onclick = (e) => guarded(e.target, async () => {
+  const text = $("plan-json").value.trim();
+  if (!text) throw new Error("Aucun plan à enregistrer : générez, importez ou chargez d'abord un plan.");
+  let plan;
+  try { plan = JSON.parse(text); } catch { throw new Error("Le texte n'est pas un JSON valide : corrigez-le avant de l'enregistrer."); }
+  const link = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(plan, null, 2)], { type: "application/json" })), download: `${plan?.plan_id || "plan"}.json` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
 $("btn-validate").onclick = (e) => guarded(e.target, async () => {
   const plan = readPlanField();
   const result = await postJSON("/api/plan/validate?normalized=true", plan);
@@ -259,6 +312,9 @@ $("btn-generate").onclick = (e) => guarded(e.target, async () => {
     outlinedSite = site ?? null;
     if (site) window.archigenOutline(site);
     showWarnings(r.warnings);
+    // Le plan est prêt : la page se place sur le résultat (2D et 3D), pas sur la zone de texte.
+    $("results-title").focus({ preventScroll: true });
+    $("results-title").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     compliance.showFailure(error.payload, description);
     throw error;

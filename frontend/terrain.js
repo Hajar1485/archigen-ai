@@ -2,17 +2,21 @@
 const N = 20, cells = new Set(), types = {};
 let paint = null, sent = null;
 const box = document.createElement("div");
-box.className = "terrain"; box.style.marginBottom = "16px";
-box.innerHTML = `<h2>1. Choix du type de logement</h2>
+box.className = "terrain";
+box.innerHTML = `<h3>Terrain <small>(facultatif)</small></h3>
+<label for="t-type">Type de logement</label>
 <select id="t-type"><option value="maison_quartier_populaire">Maison en quartier populaire</option><option value="appartement">Appartement</option><option value="villa">Villa</option></select>
-<div id="t-apt" hidden><label>Côté de la porte d’entrée (palier / escalier)</label>
+<div id="t-apt" class="terrain-options" hidden><label for="t-entry">Côté de la porte d’entrée (palier / escalier)</label>
 <select id="t-entry"><option value="">À choisir</option><option value="N">Nord (haut)</option><option value="S">Sud (bas)</option><option value="E">Est (droite)</option><option value="O">Ouest (gauche)</option></select>
-<p><input type="checkbox" id="t-balcony" checked> Balcon côté Surface &nbsp; <input type="checkbox" id="t-wc" checked> WC séparé</p></div>
-<h2>2. Dessin du terrain (1 case = 1 m × 1 m)</h2><p class="muted">Glissez pour ajouter ou retirer des cases. Le nord est en haut.</p>
-<svg id="t-svg" viewBox="-.3 -.3 20.6 20.6" style="width:100%;max-width:520px;touch-action:none"></svg>
-<h2>3. Définition des limites du terrain</h2><p>Touchez un côté. <b style="color:#1f6feb">Surface</b> : façade ouverte, souvent sur la rue. <b style="color:#b4532a">Voisinage</b> : mur mitoyen, sans fenêtre. Gris : à définir.</p>
-<p id="t-sum" class="muted"></p><button id="t-reset" type="button" class="secondary">Réinitialiser le terrain</button>`;
-document.getElementById("nl-text").previousElementSibling.before(box);
+<div class="terrain-checks"><label><input type="checkbox" id="t-balcony" checked> Balcon côté Surface</label><label><input type="checkbox" id="t-wc" checked> WC séparé</label></div></div>
+<label>Dessin du terrain <small>(1 case = 1 m × 1 m, nord en haut)</small></label>
+<p class="muted">Glissez pour ajouter ou retirer des cases, puis cliquez chaque côté du contour pour le classer.</p>
+<svg id="t-svg" viewBox="-.3 -.3 20.6 20.6" role="img" aria-label="Grille de dessin du terrain"></svg>
+<ul class="terrain-legend"><li><span class="terrain-key key-surface"></span><b>Surface</b> : façade ouverte, souvent sur la rue</li>
+<li><span class="terrain-key key-neighbor"></span><b>Voisinage</b> : mur mitoyen, sans fenêtre</li>
+<li><span class="terrain-key key-todo"></span>À définir</li></ul>
+<p id="t-sum" class="muted" role="status"></p><button id="t-reset" type="button" class="secondary">Réinitialiser le terrain</button>`;
+(document.getElementById("terrain-slot") ?? document.getElementById("nl-text").parentElement).prepend(box);
 const $ = (id) => box.querySelector("#" + id), svg = $("t-svg");
 const make = (tag, a) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in a) n.setAttribute(k, a[k]); return n; };
 

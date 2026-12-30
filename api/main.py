@@ -144,6 +144,23 @@ def geometry_error(messages: list[str], *, module_output: bool = False):
                  details=[{"message": message} for message in messages])
 
 
+@app.post("/api/plan/export/ifc")
+def plan_export_ifc(plan: Plan):
+    """Plan commun -> fichier IFC4 téléchargeable (murs, baies, portes, fenêtres, pièces, sols)."""
+    from bim import IfcUnavailable, plan_to_ifc
+
+    report = validate_geometry(plan)
+    if report.errors:
+        return geometry_error(report.errors)
+    try:
+        data = plan_to_ifc(plan)
+    except IfcUnavailable as exc:
+        return error(503, "ifc_unavailable", str(exc))
+    name = "".join(c if c.isalnum() or c in "-_" else "-" for c in (plan.plan_id or "plan"))[:80] or "plan"
+    return Response(data, media_type="application/x-step",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.ifc"'})
+
+
 @app.post("/api/plan/validate")
 def plan_validate(plan: Plan, completed: bool = False, normalized: bool = False):
     """Vérifie la géométrie. Le profil terminé vérifie aussi les faces et les accès."""

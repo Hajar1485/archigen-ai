@@ -66,6 +66,14 @@ try {
     assert.ok(text.startsWith("<?xml") && text.includes("<svg") && text.includes("door-arc") && !text.includes("data-compliance"));
   });
   await save("#plan-export-png", `${plan.plan_id}.png`, data => assert.equal(data.subarray(1, 4).toString(), "PNG"));
+  // Export BIM : fichier IFC4 construit par le serveur, avec un IfcWall par mur du plan.
+  await save("#plan-export-ifc", `${plan.plan_id}.ifc`, data => {
+    const text = data.toString("utf8");
+    assert.ok(text.startsWith("ISO-10303-21;") && text.includes("FILE_SCHEMA(('IFC4'))"));
+    assert.equal((text.match(/=IFCWALL\(/g) ?? []).length, plan.walls.length);
+    assert.equal((text.match(/=IFCDOOR\(/g) ?? []).length, doors);
+    assert.equal((text.match(/=IFCWINDOW\(/g) ?? []).length, windows);
+  });
 
   // Sans mobilier, puis schéma : les éléments d'architecte disparaissent, le plan reste complet.
   await page.uncheck("#plan-furniture");

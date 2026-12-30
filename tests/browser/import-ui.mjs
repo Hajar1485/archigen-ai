@@ -13,6 +13,10 @@ try {
   await page.goto("/?exemple=simple");
   await page.waitForSelector('#view3d[data-state="ready"]');
   const ws = page.locator("#import-workspace"), overlay = page.locator("#img-overlay");
+  // Le parcours d'import est l'un des trois points de départ : il s'ouvre par son onglet.
+  assert.ok(await page.isHidden("#import-workspace") && await page.isVisible("#nl-text"));
+  await page.click('#source-tabs [data-source="image"]');
+  assert.ok(await page.isVisible("#import-workspace") && await page.isHidden("#nl-text"));
   assert.equal(await ws.getAttribute("data-stage"), "empty");
   assert.ok(await page.isHidden("#btn-import") && await page.isVisible("#img-drop"));
   await ws.screenshot({ path: out + "ui-0-empty.png" });
