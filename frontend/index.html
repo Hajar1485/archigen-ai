@@ -14,18 +14,19 @@
 </script>
 </head>
 <body>
-<header>
-  <h1>ArchiGen AI</h1>
-  <span class="sub">Conception préliminaire de maisons de plain-pied</span>
+<header class="app-bar">
+  <div class="brand">
+    <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9"/><path d="M8 22V13l8-6 8 6v9h-5.5v-5.5h-5V22z"/></svg>
+    <div><h1>ArchiGen AI</h1><span class="sub">Conception préliminaire de maisons de plain-pied</span></div>
+  </div>
+  <nav id="tabs" aria-label="Sections">
+    <button data-tab="design" class="active">Plan</button>
+    <button data-tab="thermal">Thermique</button>
+    <button data-tab="manual">Thermique (saisie)</button>
+    <button data-tab="quality">Qualité du modèle</button>
+  </nav>
   <div id="status" class="status" title="État des modules"></div>
 </header>
-
-<nav id="tabs">
-  <button data-tab="design" class="active">1. Plan</button>
-  <button data-tab="thermal">2. Thermique</button>
-  <button data-tab="manual">Thermique (saisie)</button>
-  <button data-tab="quality">Qualité du modèle</button>
-</nav>
 
 <div id="error" class="error" hidden role="alert"></div>
 
@@ -34,56 +35,78 @@
     <p id="img-pending" class="panel" hidden>Import en cours de vérification. La maquette et le plan 2D apparaîtront après validation.
       <button type="button" class="secondary" id="img-previous">Revoir le plan précédent</button>
     </p>
-    <section id="view3d" class="panel" data-state="empty" aria-labelledby="viewer-title">
-      <div class="viewer-heading">
-        <h2 id="viewer-title">Maquette 3D</h2>
-        <label>Plan de référence
-          <select id="viewer-example">
-            <option value="">Choisir un exemple…</option>
-            <option value="simple">Maison à deux pièces</option>
-            <option value="residential">Maison résidentielle</option>
-            <option value="v2">Maison résidentielle V2 · jardin</option>
-            <option value="historical">Maison de référence thermique</option>
-          </select>
-        </label>
+    <section class="panel source-chooser" aria-labelledby="source-title">
+      <div class="source-intro">
+        <p class="eyebrow">Point de départ</p>
+        <h2 id="source-title">Comment voulez-vous créer le plan ?</h2>
       </div>
-      <div class="viewer-stage">
-        <div class="scene-host"></div>
-        <output class="room-readout" data-room></output>
-        <div class="viewer-message"><span role="status">Chargez un exemple ou validez un plan pour afficher sa maquette.</span>
-          <button type="button" data-retry hidden>Relancer la vue 3D</button>
-        </div>
+      <div id="source-tabs" class="source-tabs" role="tablist" aria-labelledby="source-title">
+        <button type="button" role="tab" id="source-tab-describe" data-source="describe" aria-selected="true" aria-controls="source-describe">
+          <svg class="source-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14M5 11h14M5 15.5h9"/></svg>
+          <span><strong>Décrire le logement</strong><small>Un texte, avec ou sans terrain dessiné</small></span></button>
+        <button type="button" role="tab" id="source-tab-image" data-source="image" aria-selected="false" aria-controls="source-image" tabindex="-1">
+          <svg class="source-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="m4.5 16 4.5-4.5 4 4 2.5-2.5 4 4"/><circle cx="15.5" cy="9.5" r="1.4"/></svg>
+          <span><strong>Importer une image</strong><small>Un plan PNG ou JPEG, calibré par une cote</small></span></button>
+        <button type="button" role="tab" id="source-tab-json" data-source="json" aria-selected="false" aria-controls="source-json" tabindex="-1">
+          <svg class="source-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5c-2 0-2.5 1-2.5 2.6v2.2c0 1.2-.6 2.2-2 2.2 1.4 0 2 1 2 2.2v2.2C6.5 18 7 19 9 19M15 5c2 0 2.5 1 2.5 2.6v2.2c0 1.2.6 2.2 2 2.2-1.4 0-2 1-2 2.2v2.2c0 1.6-.5 2.6-2.5 2.6"/></svg>
+          <span><strong>Charger un plan JSON</strong><small>Un fichier au format commun, ou l’exemple</small></span></button>
       </div>
-      <fieldset class="viewer-controls" disabled><legend>Affichage de la maquette</legend>
-        <div class="viewer-buttons">
-          <button type="button" data-view="iso">Vue maison</button>
-          <button type="button" data-view="parcel">Vue parcelle</button>
-          <button type="button" data-view="top">Vue de dessus</button>
-          <button type="button" data-view="reset">Recentrer</button>
-        </div>
-        <div class="viewer-layers">
-          <label><input type="checkbox" data-layer="exterior" checked> Façades</label>
-          <label><input type="checkbox" data-layer="interior" checked> Cloisons</label>
-          <label><input type="checkbox" data-layer="floors" checked> Sols</label>
-          <label><input type="checkbox" data-layer="details" checked> Détails architecturaux</label>
-          <label><input type="checkbox" data-layer="furniture" checked> Mobilier</label>
-          <label><input type="checkbox" data-layer="roof"> Toiture</label>
-          <label><input type="checkbox" data-layer="environment"> Environnement</label>
-          <label><input type="checkbox" data-layer="grid" checked> Grille</label>
-          <label><input type="checkbox" data-layer="cut"> Vue en coupe</label>
-        </div>
-        <details class="viewer-technical"><summary>Inspection technique</summary>
-          <div class="viewer-layers">
-            <label><input type="checkbox" data-layer="wire"> Mode filaire</label>
-            <label><input type="checkbox" data-layer="axes"> Axes XYZ</label>
-            <label><input type="checkbox" data-layer="stats"> Statistiques</label>
-          </div>
-          <output data-stats hidden></output>
-        </details>
-      </fieldset>
-      <small class="viewer-note" data-provenance></small>
-      <div class="viewer-footer">Glisser pour tourner · Clic droit pour déplacer · Molette pour zoomer · Cliquer sur un sol pour lire sa surface</div>
     </section>
+
+    <section id="source-describe" class="panel source-panel" role="tabpanel" aria-labelledby="source-tab-describe">
+        <section class="regulatory-selection" aria-label="Contexte réglementaire" hidden>
+          <label for="reg-profile">Profil réglementaire</label>
+          <select id="reg-profile" aria-describedby="reg-scope"></select>
+          <div id="reg-context" hidden>
+            <p class="muted" id="reg-scope">Ce règlement s’applique aux zones officiellement désignées pour l’habitat économique au Maroc.</p>
+            <label for="reg-designation">Référence officielle de désignation de la zone</label>
+            <input id="reg-designation" type="text" maxlength="1000" autocomplete="off" aria-describedby="reg-designation-help">
+            <p class="muted reg-help" id="reg-designation-help">Requise pour adapter une génération et établir l’applicabilité lors d’un import.</p>
+            <div class="reg-fields">
+              <div>
+                <label for="reg-coast">Distance vérifiée à la côte (km)</label>
+                <input id="reg-coast" type="number" min="0" step="any">
+              </div>
+              <div>
+                <label for="reg-coast-source">Source de la distance</label>
+                <input id="reg-coast-source" type="text" maxlength="1000" autocomplete="off">
+              </div>
+            </div>
+            <details class="reg-options">
+              <summary>Précisions pour la génération</summary>
+              <div class="reg-fields">
+                <div>
+                  <label for="reg-ceiling">Hauteur libre souhaitée (m)</label>
+                  <input id="reg-ceiling" type="number" min="0.01" step="any">
+                </div>
+                <div>
+                  <label for="reg-principal">Identifiant de la pièce principale <small>(si ambiguë)</small></label>
+                  <input id="reg-principal" type="text" maxlength="120" autocomplete="off">
+                </div>
+              </div>
+            </details>
+          </div>
+        </section>
+      <div class="describe-grid">
+        <div class="describe-text">
+          <h3>Description du logement</h3>
+          <label for="nl-text">Programme en langage naturel</label>
+          <textarea id="nl-text" rows="5" placeholder="Maison de 3 chambres, séjour ouvert sur la cuisine, terrain 20 x 15 m…"></textarea>
+          <p class="muted">Sans terrain dessiné, le plan est généré librement. Avec un terrain, le logement le remplit en respectant ses limites.</p>
+          <button id="btn-generate">Générer le plan</button>
+          <p id="gen-status" class="muted" role="status" hidden>Génération en cours… <span id="gen-timer" aria-hidden="true"></span></p>
+          <div class="examples" id="nl-examples">
+            <p class="eyebrow">Exemples à essayer</p>
+            <button type="button" class="secondary">Maison de 3 chambres, séjour ouvert sur la cuisine, une salle de bain, terrain 20 x 15 m</button>
+            <button type="button" class="secondary">Petite maison de 2 chambres avec séjour, cuisine séparée et salle de bain, environ 80 m²</button>
+            <button type="button" class="secondary">Maison de 4 chambres dont une suite parentale, grand séjour, cuisine, 2 salles de bain et un WC</button>
+          </div>
+        </div>
+        <div id="terrain-slot"></div>
+      </div>
+    </section>
+
+    <div id="source-image" class="source-panel" role="tabpanel" aria-labelledby="source-tab-image" hidden>
     <section id="import-workspace" class="panel import-workspace" data-stage="empty" aria-labelledby="import-title">
       <header class="import-head">
         <div class="import-intro">
@@ -253,58 +276,22 @@
         </aside>
       </div>
     </section>
-    <div class="cols">
-      <div class="panel">
-        <h2>Source du plan</h2>
-        <section class="regulatory-selection" aria-label="Contexte réglementaire" hidden>
-          <label for="reg-profile">Profil réglementaire</label>
-          <select id="reg-profile" aria-describedby="reg-scope"></select>
-          <div id="reg-context" hidden>
-            <p class="muted" id="reg-scope">Ce règlement s’applique aux zones officiellement désignées pour l’habitat économique au Maroc.</p>
-            <label for="reg-designation">Référence officielle de désignation de la zone</label>
-            <input id="reg-designation" type="text" maxlength="1000" autocomplete="off" aria-describedby="reg-designation-help">
-            <p class="muted reg-help" id="reg-designation-help">Requise pour adapter une génération et établir l’applicabilité lors d’un import.</p>
-            <div class="reg-fields">
-              <div>
-                <label for="reg-coast">Distance vérifiée à la côte (km)</label>
-                <input id="reg-coast" type="number" min="0" step="any">
-              </div>
-              <div>
-                <label for="reg-coast-source">Source de la distance</label>
-                <input id="reg-coast-source" type="text" maxlength="1000" autocomplete="off">
-              </div>
-            </div>
-            <details class="reg-options">
-              <summary>Précisions pour la génération</summary>
-              <div class="reg-fields">
-                <div>
-                  <label for="reg-ceiling">Hauteur libre souhaitée (m)</label>
-                  <input id="reg-ceiling" type="number" min="0.01" step="any">
-                </div>
-                <div>
-                  <label for="reg-principal">Identifiant de la pièce principale <small>(si ambiguë)</small></label>
-                  <input id="reg-principal" type="text" maxlength="120" autocomplete="off">
-                </div>
-              </div>
-            </details>
-          </div>
-        </section>
-        <label>Description en langage naturel <small>(module Personne 1)</small></label>
-        <textarea id="nl-text" rows="4" placeholder="Maison de 3 chambres, séjour ouvert sur la cuisine, terrain 20 x 15 m…"></textarea>
-        <button id="btn-generate">Générer le plan</button>
-        <p id="gen-status" class="muted" role="status" hidden>Génération en cours… <span id="gen-timer" aria-hidden="true"></span></p>
+    </div>
 
-        <p class="muted source-note">Pour partir d’une image de plan, utilisez le parcours d’import ci-dessus.</p>
-
-        <label>Ou charger un fichier plan JSON</label>
-        <input type="file" id="plan-file" accept="application/json,.json">
-        <label>Ou coller un plan JSON commun</label>
-        <textarea id="plan-json" rows="8" spellcheck="false"></textarea>
-        <div class="row">
-          <button id="btn-example" class="secondary">Charger l'exemple</button>
-          <button id="btn-validate" class="secondary">Valider / afficher</button>
+    <section id="source-json" class="panel source-panel" role="tabpanel" aria-labelledby="source-tab-json" hidden>
+      <h3>Plan au format JSON commun</h3>
+      <p class="muted">Le plan chargé s’affiche dans « Plan JSON courant », où vous pouvez le modifier puis le revalider.</p>
+      <div class="json-actions">
+        <div>
+          <label for="plan-file">Fichier plan JSON (5 Mo au plus)</label>
+          <input type="file" id="plan-file" accept="application/json,.json">
         </div>
+        <button id="btn-example" class="secondary">Charger l'exemple</button>
       </div>
+    </section>
+
+    <h2 class="section-title" id="results-title" tabindex="-1">Résultat</h2>
+    <div class="results-grid">
       <div class="plan-results">
         <div class="panel">
           <h2>Aperçu 2D</h2>
@@ -318,6 +305,7 @@
             <span class="plan-export">
               <button type="button" class="secondary" id="plan-export-png">Télécharger PNG</button>
               <button type="button" class="secondary" id="plan-export-svg">Télécharger SVG</button>
+              <button type="button" class="secondary" id="plan-export-ifc" title="Maquette BIM au format IFC4, à ouvrir dans Archicad ou un visualiseur IFC">Télécharger IFC</button>
             </span>
           </div>
           <div id="plan-view" class="plan-view"><p class="muted">Aucun plan chargé.</p></div>
@@ -365,7 +353,67 @@
           </details>
         </section>
       </div>
+      <section id="view3d" class="panel" data-state="empty" aria-labelledby="viewer-title">
+        <div class="viewer-heading">
+          <h2 id="viewer-title">Maquette 3D</h2>
+          <label>Plan de référence
+            <select id="viewer-example">
+              <option value="">Choisir un exemple…</option>
+              <option value="simple">Maison à deux pièces</option>
+              <option value="residential">Maison résidentielle</option>
+              <option value="v2">Maison résidentielle V2 · jardin</option>
+              <option value="historical">Maison de référence thermique</option>
+            </select>
+          </label>
+        </div>
+        <div class="viewer-stage">
+          <div class="scene-host"></div>
+          <output class="room-readout" data-room></output>
+          <div class="viewer-message"><span role="status">Chargez un exemple ou validez un plan pour afficher sa maquette.</span>
+            <button type="button" data-retry hidden>Relancer la vue 3D</button>
+          </div>
+        </div>
+        <fieldset class="viewer-controls" disabled><legend>Affichage de la maquette</legend>
+          <div class="viewer-buttons">
+            <button type="button" data-view="iso">Vue maison</button>
+            <button type="button" data-view="parcel">Vue parcelle</button>
+            <button type="button" data-view="top">Vue de dessus</button>
+            <button type="button" data-view="reset">Recentrer</button>
+          </div>
+          <div class="viewer-layers">
+            <label><input type="checkbox" data-layer="exterior" checked> Façades</label>
+            <label><input type="checkbox" data-layer="interior" checked> Cloisons</label>
+            <label><input type="checkbox" data-layer="floors" checked> Sols</label>
+            <label><input type="checkbox" data-layer="details" checked> Détails architecturaux</label>
+            <label><input type="checkbox" data-layer="furniture" checked> Mobilier</label>
+            <label><input type="checkbox" data-layer="roof"> Toiture</label>
+            <label><input type="checkbox" data-layer="environment"> Environnement</label>
+            <label><input type="checkbox" data-layer="grid" checked> Grille</label>
+            <label><input type="checkbox" data-layer="cut"> Vue en coupe</label>
+          </div>
+          <details class="viewer-technical"><summary>Inspection technique</summary>
+            <div class="viewer-layers">
+              <label><input type="checkbox" data-layer="wire"> Mode filaire</label>
+              <label><input type="checkbox" data-layer="axes"> Axes XYZ</label>
+              <label><input type="checkbox" data-layer="stats"> Statistiques</label>
+            </div>
+            <output data-stats hidden></output>
+          </details>
+        </fieldset>
+        <small class="viewer-note" data-provenance></small>
+        <div class="viewer-footer">Glisser pour tourner · Clic droit pour déplacer · Molette pour zoomer · Cliquer sur un sol pour lire sa surface</div>
+      </section>
     </div>
+      <div class="panel json-panel">
+        <h2>Plan JSON courant</h2>
+        <p class="muted">Contrat commun entre les modules. Modifiez-le puis validez pour mettre à jour les vues.</p>
+        <label for="plan-json">Plan JSON</label>
+        <textarea id="plan-json" rows="14" spellcheck="false"></textarea>
+        <div class="json-buttons">
+          <button id="btn-validate" class="secondary">Valider / afficher</button>
+          <button type="button" id="btn-save-json">Enregistrer le fichier JSON</button>
+        </div>
+      </div>
   </section>
 
   <section id="tab-thermal" class="tab" hidden>
