@@ -182,6 +182,8 @@ export function serializePlan(svg, width = 1600) {
   const copy = svg.cloneNode(true), [, , w, h] = svg.getAttribute("viewBox").split(/\s+/).map(Number);
   copy.setAttribute("width", width);
   copy.setAttribute("height", Math.round((width * h) / w));
+  copy.removeAttribute("style");
+  copy.querySelectorAll("[data-editor]").forEach((n) => n.remove());
   copy.querySelectorAll("[data-compliance]").forEach((n) => n.removeAttribute("data-compliance"));
   return { text: '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(copy), width, height: Math.round((width * h) / w) };
 }
