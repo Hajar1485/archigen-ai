@@ -43,3 +43,11 @@ th, td { border-bottom:1px solid var(--line); padding:5px 8px; text-align:right;
 th:first-child, td:first-child { text-align:left; }
 tr.sel td { font-weight:600; background:#eef4ff; }
 footer { text-align:center; color:var(--muted); font-size:12px; padding:20px; }
+.editor-bar, .editor-bar span, .editor-props { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:6px; }
+.editor-bar [hidden] { display:none; }
+.editor-bar button.active { background:var(--accent); color:#fff; }
+.editor-bar button:disabled, .editor-props button:disabled { cursor:default; }
+.editor-bar select, .editor-props input { width:auto; margin:0; }
+.editor-props input { max-width:130px; margin-left:4px; }
+.editor-props label { margin:0; }
+.plan-view.editing { overflow:hidden; touch-action:none; user-select:none; cursor:crosshair; }

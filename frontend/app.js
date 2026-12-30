@@ -3,6 +3,7 @@ import { connectViewer } from "./viewer/controller.js";
 import { connectPlanImport } from "./plan-import.js";
 import { connectCompliance } from "./compliance.js";
 import { drawArchitectPlan, serializePlan } from "./plan-render.js";
+import { connectEditor } from "./editor.js";
 const $ = (id) => document.getElementById(id);
 const releaseViewer = connectViewer($("view3d"));
 window.addEventListener("pagehide", e => { if (!e.persisted) releaseViewer(); });
@@ -266,6 +267,7 @@ $("btn-generate").onclick = (e) => guarded(e.target, async () => {
   }
 });
 connectPlanImport({ api, setPlan, getPlan: () => currentPlan, showWarnings, showError, compliance });
+connectEditor({ getPlan: () => currentPlan, setPlan });
 
 // ---------- thermique ----------
 const UNITS = { Relative_Compactness: "", Surface_Area: "m²", Wall_Area: "m²", Roof_Area: "m²", Overall_Height: "m", Glazing_Area: "ratio vitrage/sol" };
