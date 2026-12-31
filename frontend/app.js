@@ -2,6 +2,8 @@
 import { connectViewer } from "./viewer/controller.js";
 import { connectPlanImport } from "./plan-import.js";
 import { connectCompliance } from "./compliance.js";
+import { drawArchitectPlan, serializePlan } from "./plan-render.js";
+import { connectEditor } from "./editor.js";
 const $ = (id) => document.getElementById(id);
 const releaseViewer = connectViewer($("view3d"));
 window.addEventListener("pagehide", e => { if (!e.persisted) releaseViewer(); });
@@ -63,6 +65,35 @@ $("tabs").addEventListener("click", (e) => {
   if (tab === "quality") loadMetrics();
 });
 
+// Point de départ : un seul panneau source affiché à la fois (décrire, importer une image, charger un JSON).
+function selectSource(name) {
+  for (const tab of $("source-tabs").children) {
+    const active = tab.dataset.source === name;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    $("source-" + tab.dataset.source).hidden = !active;
+  }
+}
+$("source-tabs").addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-source]");
+  if (tab) selectSource(tab.dataset.source);
+});
+$("source-tabs").addEventListener("keydown", (e) => {
+  const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (!step) return;
+  const tabs = [...$("source-tabs").children], next = tabs[(tabs.indexOf(document.activeElement) + step + tabs.length) % tabs.length];
+  selectSource(next.dataset.source);
+  next.focus();
+});
+// Un exemple de description remplit le champ ; l'utilisateur lance lui-même la génération.
+$("nl-examples").addEventListener("click", (e) => {
+  if (e.target.tagName !== "BUTTON") return;
+  $("nl-text").value = e.target.textContent;
+  $("nl-text").focus();
+});
+// Choisir une image ouvre le parcours d'import, d'où qu'elle vienne.
+$("img-file").addEventListener("change", (e) => { if (e.target.files.length) selectSource("image"); });
+
 async function loadStatus() {
   const box = $("status");
   box.replaceChildren();
@@ -82,7 +113,9 @@ function showWarnings(list = []) {
   ul.hidden = list.length === 0;
 }
 
+let outlinedSite = null;   // terrain dessiné du plan affiché (terrain.js), retracé après chaque nouveau rendu 2D
 function setPlan(plan, presentation) {
+  outlinedSite = null;
   $("viewer-example").value = "";
   showWarnings();
   currentPlan = plan;
@@ -123,7 +156,62 @@ function roomLabel(svg, r) {
   svg.append(text);
 }
 
+// Aperçu 2D : plan d'architecte (plan-render.js) ou schéma en rectangles.
 function renderPlan(plan) {
+  if ($("plan-style").value === "architecte")
+    $("plan-view").replaceChildren(drawArchitectPlan(plan, { furniture: $("plan-furniture").checked }));
+  else renderSchema(plan);
+}
+for (const id of ["plan-style", "plan-furniture"]) $(id).addEventListener("change", () => {
+  $("plan-furniture").disabled = $("plan-style").value !== "architecte";
+  if (!currentPlan) return;
+  renderPlan(currentPlan);
+  if (outlinedSite) window.archigenOutline?.(outlinedSite);
+  document.dispatchEvent(new CustomEvent("plan-redrawn", { detail: currentPlan }));   // la conformité repose ses surlignages
+});
+
+// Téléchargement du plan affiché : SVG autonome, ou PNG rendu depuis ce SVG.
+function savePlan(blob, extension) {
+  const link = el("a", { href: URL.createObjectURL(blob), download: `${currentPlan?.plan_id || "plan"}.${extension}` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+function exportPlan(kind) {
+  const svg = $("plan-view").querySelector("svg");
+  if (!svg) return showError("Chargez ou générez d'abord un plan.");
+  const { text, width, height } = serializePlan(svg, kind === "png" ? 2400 : 1600);
+  const blob = new Blob([text], { type: "image/svg+xml;charset=utf-8" });
+  if (kind === "svg") return savePlan(blob, "svg");
+  const image = new Image(), url = URL.createObjectURL(blob);
+  image.onload = () => {
+    const canvas = el("canvas", { width, height }), context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(image, 0, 0, width, height);
+    URL.revokeObjectURL(url);
+    canvas.toBlob((png) => savePlan(png, "png"), "image/png");
+  };
+  image.onerror = () => { URL.revokeObjectURL(url); showError("Export PNG impossible dans ce navigateur : utilisez l'export SVG."); };
+  image.src = url;
+}
+$("plan-export-svg").onclick = () => exportPlan("svg");
+$("plan-export-png").onclick = () => exportPlan("png");
+// Export BIM : le serveur construit le fichier IFC4 à partir du plan courant.
+$("plan-export-ifc").onclick = (e) => guarded(e.target, async () => {
+  if (!currentPlan) throw new Error("Chargez ou générez d'abord un plan.");
+  const plan = currentPlan;
+  const resp = await fetch("/api/plan/export/ifc", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(plan) })
+    .catch(() => { throw new Error("Serveur injoignable. Vérifiez que l'API est lancée."); });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => null);
+    throw new Error(body?.error?.message || `Export IFC impossible (erreur ${resp.status}).`);
+  }
+  const link = el("a", { href: URL.createObjectURL(await resp.blob()), download: `${plan.plan_id || "plan"}.ifc` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
+
+function renderSchema(plan) {
   const xs = plan.rooms.flatMap((r) => [r.x, r.x + r.w]);
   const ys = plan.rooms.flatMap((r) => [r.y, r.y + r.h]);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -174,6 +262,16 @@ function readPlanField() {
 }
 
 $("btn-example").onclick = (e) => guarded(e.target, async () => setPlan(await api("/api/plan/example")));
+// Enregistre le contenu de la zone « Plan JSON » tel qu'il est affiché, s'il s'agit bien de JSON.
+$("btn-save-json").onclick = (e) => guarded(e.target, async () => {
+  const text = $("plan-json").value.trim();
+  if (!text) throw new Error("Aucun plan à enregistrer : générez, importez ou chargez d'abord un plan.");
+  let plan;
+  try { plan = JSON.parse(text); } catch { throw new Error("Le texte n'est pas un JSON valide : corrigez-le avant de l'enregistrer."); }
+  const link = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(plan, null, 2)], { type: "application/json" })), download: `${plan?.plan_id || "plan"}.json` });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
 $("btn-validate").onclick = (e) => guarded(e.target, async () => {
   const plan = readPlanField();
   const result = await postJSON("/api/plan/validate?normalized=true", plan);
@@ -206,11 +304,17 @@ function showWait(button, box, timer) {
 $("btn-generate").onclick = (e) => guarded(e.target, async () => {
   const description = $("nl-text").value;
   const options = compliance.requestOptions("generated");
+  const site = window.archigenSite?.();
   const stopWait = showWait(e.target, $("gen-status"), $("gen-timer"));
   try {
-    const r = await postJSON("/api/plan/generate", {text:description, ...options});
+    const r = await postJSON("/api/plan/generate", {text:description, ...options, ...(site && {site})});
     setPlan(r.plan, {regulation:r.regulation, description, source:"generated"});
+    outlinedSite = site ?? null;
+    if (site) window.archigenOutline(site);
     showWarnings(r.warnings);
+    // Le plan est prêt : la page se place sur le résultat (2D et 3D), pas sur la zone de texte.
+    $("results-title").focus({ preventScroll: true });
+    $("results-title").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     compliance.showFailure(error.payload, description);
     throw error;
@@ -219,6 +323,7 @@ $("btn-generate").onclick = (e) => guarded(e.target, async () => {
   }
 });
 connectPlanImport({ api, setPlan, getPlan: () => currentPlan, showWarnings, showError, compliance });
+connectEditor({ getPlan: () => currentPlan, setPlan });
 
 // ---------- thermique ----------
 const UNITS = { Relative_Compactness: "", Surface_Area: "m²", Wall_Area: "m²", Roof_Area: "m²", Overall_Height: "m", Glazing_Area: "ratio vitrage/sol" };

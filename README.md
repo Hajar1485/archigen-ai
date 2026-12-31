@@ -26,7 +26,12 @@ planner/           Personne 1 : expose generate_plan(text) -> dict
 plan_import/       Personne 2 : expose import_plan(image, known_dimension_m) -> dict
 thermal/           préparation UCI, features depuis le plan, entraînement, prédiction
 api/               FastAPI : endpoints et branchement des modules
+bim/               export IFC4 du plan commun (ifcopenshell) : rez-de-chaussée, murs droits, sans toiture ni matériaux
 frontend/          interface web (sans build)
+                   plan-import.js, import-ui.js, import.css : parcours guidé d’import d’image en quatre étapes
+                   (image, calibration à deux points avec zoom, vérification, publication)
+                   plan-drawing.js (calculs) et plan-render.js (SVG) : aperçu 2D « plan d’architecte »
+                   (portes avec débattement, fenêtres, mobilier indicatif, cotes, nord, échelle), export PNG/SVG
 data/              dataset UCI + plan d'exemple
 models/            modèles entraînés et métriques
 tests/             tests d'intégration et du module thermique
@@ -95,6 +100,7 @@ La V1 intégrée dans `main` sert de base à cette phase. `common/schema.py` dé
 | `GET /api/health` | état du modèle thermique et des modules |
 | `POST /api/plan/generate` | texte → plan (Personne 1) |
 | `POST /api/plan/import` | image → plan (Personne 2) |
+| `POST /api/plan/export/ifc` | plan → fichier IFC4 (murs, baies, portes, fenêtres, pièces, sols) ; bouton « Télécharger IFC » de l’aperçu 2D |
 | `POST /api/plan/validate`, `GET /api/plan/example` | contrôle du JSON commun, plan d'exemple |
 | `POST /api/thermal/predict` | 8 variables UCI → chauffage + refroidissement |
 | `POST /api/thermal/predict-plan` | JSON commun → variables calculées → prédiction |

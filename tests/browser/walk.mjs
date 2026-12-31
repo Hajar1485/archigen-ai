@@ -100,13 +100,13 @@ try {
   await desktop.waitForTimeout(1450);
   await desktop.keyboard.up("ArrowUp");
   assert.ok((await pose(desktop)).x<6.63);
-  await desktop.uncheck('[data-layer="furniture"]');
+  await desktop.uncheck('#view3d input[data-layer="furniture"]');
   await canvas.focus();
   await hold(desktop,"w",()=>window.walkScene.walk.pose.x>7.05);
   await screenshot(desktop,"04-unfurnished");
-  await desktop.check('[data-layer="cut"]');
+  await desktop.check('#view3d input[data-layer="cut"]');
   assert.equal(await desktop.getAttribute("[data-immersive]","aria-pressed"),"true");
-  await desktop.uncheck('[data-layer="cut"]');
+  await desktop.uncheck('#view3d input[data-layer="cut"]');
   await desktop.selectOption("[data-walk-room]","room:living");
   assert.match(await room.innerText(),/Séjour/);
   await desktop.click('[data-view="reset"]');
@@ -139,8 +139,11 @@ try {
       held:[...window.walkScene.walk.touches]}),{x:pad.x+pad.width/2,y:pad.y+pad.height/2}));
     throw error;
   } finally {await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});}
-  const mobileCanvas=await mobile.locator("#view3d canvas").boundingBox();
-  const x=mobileCanvas.x+70,y=mobileCanvas.y+95,yaw=(await pose(mobile)).yaw;
+  const surface=mobile.locator("#view3d canvas");
+  await surface.evaluate(canvas=>canvas.scrollIntoView({block:"center",behavior:"instant"}));
+  const mobileCanvas=await surface.boundingBox();
+  const x=mobileCanvas.x+70,y=mobileCanvas.y+mobileCanvas.height*.42,yaw=(await pose(mobile)).yaw;
+  assert.ok(await mobile.evaluate(({x,y})=>document.elementFromPoint(x,y)?.matches("#view3d canvas"),{x,y}));
   await touch.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x,y}]});
   await touch.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x+58,y:y+10}]});
   await touch.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});

@@ -28,6 +28,7 @@ async function checkImport() {
     await page.fill("#reg-coast-source", "Distance du scénario de test");
   }
   const original = await page.locator("#plan-json").inputValue();
+  await page.click('[data-source="image"]');
   await page.locator("#img-file").setInputFiles(image);
   await page.locator("#img-stage").waitFor({state: "visible"});
   const stage = page.locator("#img-stage");

@@ -47,6 +47,8 @@ try {
   await page.click("[data-exit-walk]");
   assert.deepEqual(await planJSON(),legacy);
 
+  // The public layout hides this control. Expose it in this fixture to test the regulated workflow.
+  await page.locator(".regulatory-selection").evaluate(section => { section.hidden = false; });
   await page.selectOption("#reg-profile", "MA_HABITAT_ECONOMIQUE");
   await page.click("#btn-generate");
   await page.waitForFunction(() => document.querySelector("#error").textContent.includes("référence officielle"));
@@ -105,6 +107,7 @@ try {
     ctx.fillText("Séjour", 98, 122); ctx.fillText("Chambre", 245, 122);
     return canvas.toDataURL().split(",")[1];
   });
+  await page.click('[data-source="image"]');
   await page.locator("#img-file").setInputFiles({name:"releve-exemple.png",mimeType:"image/png",buffer:Buffer.from(drawing,"base64")});
   const overlay = page.locator("#img-overlay");
   await overlay.waitFor();
@@ -131,7 +134,10 @@ try {
   await ready();
   await page.selectOption("[data-walk-room]",livingSpace ? "space:"+livingSpace.id : "room:"+room.id);
   assert.equal(await page.getAttribute("[data-immersive]","aria-pressed"),"true");
-  assert.match(await page.locator("[data-room]").innerText(),/10,64 m²/);
+  const roomIds=livingSpace?.room_ids ?? [room.id];
+  const measured=raster.plan.rooms.filter(item=>roomIds.includes(item.id)).reduce((total,item)=>total+item.w*item.h,0);
+  const areaText=measured.toLocaleString("fr-FR",{maximumFractionDigits:2})+" m²";
+  assert.ok((await page.locator("[data-room]").innerText()).endsWith(areaText));
   await page.click("[data-exit-walk]");
   assert.deepEqual(await planJSON(),raster.plan);
   await page.selectOption("#compliance-principal",spaces.find(space => space.room_ids.includes(room.id))?.id ?? room.id);
@@ -142,7 +148,9 @@ try {
   assert.ok(report.compliance.findings.some(f => f.rule_id === "ECO-AREA" && f.status === "NON_COMPLIANT"));
   assert.deepEqual(await planJSON(), raster.plan);
   await page.locator("#compliance-evidence summary").first().click();
-  assert.match(await page.locator("#compliance-findings").textContent(), /10,64 m².*12 m²/s);
+  const findings=await page.locator("#compliance-findings").textContent();
+  assert.ok(findings.includes(areaText));
+  assert.match(findings,/12 m²/);
   await ready();
   await page.click('#view3d [data-view="top"]');
   await paint();

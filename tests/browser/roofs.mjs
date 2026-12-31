@@ -33,17 +33,17 @@ try {
   await ready();
   const original=await page.inputValue("#plan-json");
   await page.click('[data-mode="realistic"]');
-  await page.uncheck('[data-layer="furniture"]');
+  await page.uncheck('#view3d input[data-layer="furniture"]');
   for(const style of ["moderne","traditionnel","mediterraneen","minimaliste"]){
     await option("style",style);await view("iso");await shot("style-"+style);
     assert.equal(await page.inputValue("#plan-json"),original);
   }
   await option("style","moderne");
   assert.deepEqual(await visibility(),[true,true,false]);
-  await page.check('[data-layer="cut"]');
+  await page.check('#view3d input[data-layer="cut"]');
   assert.deepEqual(await visibility(),[false,false,false]);
   await shot("cutaway-no-phantom-roof");
-  await page.uncheck('[data-layer="cut"]');
+  await page.uncheck('#view3d input[data-layer="cut"]');
   assert.deepEqual(await visibility(),[true,true,false]);
   async function load(plan){
     await page.evaluate(raw=>{
@@ -61,8 +61,8 @@ try {
       await shot(key+"-"+profile);
       await view("top");await shot(key+"-"+profile+"-aerial");
     }
-    await page.uncheck('[data-layer="roof"]');await view("iso");await shot(key+"-open");
-    await page.check('[data-layer="roof"]');
+    await page.uncheck('#view3d input[data-layer="roof"]');await view("iso");await shot(key+"-open");
+    await page.check('#view3d input[data-layer="roof"]');
   }
   const shed=samplePlan("rectangle");
   shed.visualization={roof:{kind:"shed",ridge_axis:"y"}};

@@ -52,3 +52,14 @@ def generate_regulated_plan(text, context):
     except ExtractionError as exc:
         raise ModuleUnavailable(f"Extraction NLP indisponible : {exc}") from exc
     return plan_economic(requirements, context, notes)
+
+
+def generate_site_plan(text: str, site: dict) -> dict:
+    """Même extraction NLP et même solveur, contraints par le terrain dessiné."""
+    from .terrain import plan_on_site
+
+    try:
+        requirements, notes = extract_with_notes(text)
+    except ExtractionError as exc:
+        raise ModuleUnavailable(f"Extraction NLP indisponible : {exc}") from exc
+    return plan_on_site(requirements, site, notes)

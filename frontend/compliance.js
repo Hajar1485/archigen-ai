@@ -411,6 +411,7 @@ export function connectCompliance({api, showError}) {
   for (const id of ["reg-designation", "reg-coast", "reg-coast-source"]) $(id).addEventListener("input", contextsChanged);
   evidence.addEventListener("input", contextsChanged);
   highlight.addEventListener("change", () => { focus = null; paint(); });
+  document.addEventListener("plan-redrawn", paint);   // changement de rendu 2D : reposer les surlignages
   evidence.addEventListener("submit", async event => {
     event.preventDefault();
     if (pending || plan?.source !== "imported" || selector.value !== ECONOMIC) return;

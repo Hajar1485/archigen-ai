@@ -23,7 +23,7 @@ try {
   const shot = async name => {await paint(); await viewer.screenshot({path:output+"/"+name+".png"});};
   async function load(key,rooms) {
     await page.selectOption("#viewer-example",key);
-    await page.waitForFunction(n => document.querySelectorAll("#plan-view rect").length===n,rooms);
+    await page.waitForFunction(n => document.querySelectorAll('#plan-view [data-element-kind="room"]').length===n,rooms);
     await sceneReady(); await paint();
     assert.equal(await canvas.count(),1);
   }
@@ -174,12 +174,19 @@ try {
   const candidate = await (await page.request.get("/assets/examples/residential_floorplan.json")).json();
   await page.route("**/api/plan/generate", route => route.fulfill({json:{plan:{...candidate,source:"generated"},seconds:0}}));
   await page.fill("#nl-text","Maison résidentielle"); await page.click("#btn-generate");
-  await page.waitForFunction(()=>document.querySelectorAll("#plan-view rect").length===6);
+  await page.waitForFunction(()=>document.querySelectorAll('#plan-view [data-element-kind="room"]').length===6);
   await sceneReady();
   const imported = { ...candidate, source:"imported", plan_id:"calibrated-fixture", import_metadata:{
     image_width_px:1200,image_height_px:900,meters_per_pixel:.01,scale_status:"calibrated",scale_provenance:"Cote de test"} };
-  await page.route("**/api/plan/import", route => route.fulfill({json:{plan:imported,seconds:0}}));
-  await page.locator("#img-file").setInputFiles({name:"fixture.png",mimeType:"image/png",buffer:Buffer.from("fixture")});
+  await page.route("**/api/plan/import", route => route.fulfill({json:{plan:imported,warnings:[],seconds:0}}));
+  const image=await page.evaluate(()=>{
+    const canvas=document.createElement("canvas");
+    canvas.width=120; canvas.height=90;
+    return canvas.toDataURL().split(",")[1];
+  });
+  await page.click('[data-source="image"]');
+  await page.locator("#img-file").setInputFiles({name:"fixture.png",mimeType:"image/png",buffer:Buffer.from(image,"base64")});
+  await page.waitForSelector("#img-stage:visible");
   await page.click("#btn-import");
   await page.waitForFunction(()=>JSON.parse(document.querySelector("#plan-json").value).plan_id==="calibrated-fixture");
   await sceneReady();
@@ -195,6 +202,6 @@ try {
   await unavailable.goto("/?exemple=simple");
   await unavailable.waitForSelector('#view3d[data-state="error"]');
   assert.match(await unavailable.locator("#view3d [role=status]").innerText(),/WebGL/);
-  assert.equal(await unavailable.locator("#plan-view rect").count(),2);
+  assert.equal(await unavailable.locator('#plan-view [data-element-kind="room"]').count(),2);
   console.log("Desktop/mobile, four plans, camera, layers, picking, switching, WebGL fallback, thermal and local assets passed.");
 } finally { await browser.close(); }
