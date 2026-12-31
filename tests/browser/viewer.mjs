@@ -10,7 +10,7 @@ const browser = await chromium.launch({ headless:true,
   channel:process.env.BROWSER_CHANNEL || "msedge", executablePath:process.env.BROWSER_EXECUTABLE,
   args:["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"] });
 try {
-  const page = await browser.newPage({baseURL,viewport:{width:1360,height:920},deviceScaleFactor:1});
+  const page = await browser.newPage({baseURL,viewport:{width:1360,height:920},deviceScaleFactor:1,reducedMotion:"reduce"});
   const errors = [], missing = [], external = [];
   page.on("console", msg => {if(msg.type()==="error") errors.push(msg.text());});
   page.on("pageerror", err => errors.push(err.message));
@@ -23,7 +23,7 @@ try {
   const shot = async name => {await paint(); await viewer.screenshot({path:output+"/"+name+".png"});};
   async function load(key,rooms) {
     await page.selectOption("#viewer-example",key);
-    await page.waitForFunction(n => document.querySelectorAll("#plan-view rect").length===n,rooms);
+    await page.waitForFunction(n => document.querySelectorAll('#plan-view [data-element-kind="room"]').length===n,rooms);
     await sceneReady(); await paint();
     assert.equal(await canvas.count(),1);
   }
@@ -63,11 +63,23 @@ try {
   // V2. Une pièce sélectionnée garde sa surface lorsque le paysage est affiché.
   await load("v2",6);
   const layer = key=>viewer.locator('[data-layer="'+key+'"]');
+  const canonical = await page.inputValue("#plan-json");
+  await changed(()=>viewer.locator('[data-mode="realistic"]').click());
+  assert.equal(await layer("roof").isChecked(),true);
+  assert.equal(await layer("environment").isChecked(),true);
+  await changed(()=>layer("boundary").check());
+  await changed(()=>viewer.locator('[data-view="inside"]').click());
+  await layer("boundary").uncheck();
+  await viewer.locator('[data-mode="architectural"]').click();
+  assert.equal(await layer("environment").isChecked(),false);
+  assert.equal(await layer("grid").isChecked(),true);
+  assert.equal(await page.inputValue("#plan-json"),canonical);
   await layer("details").uncheck();
   await shot("v2-1-structure");
   await changed(()=>layer("details").check());
   await shot("v2-2-finitions");
   await changed(()=>layer("furniture").uncheck());await layer("furniture").check();
+  assert.equal(await page.inputValue("#plan-json"),canonical);
   await layer("grid").uncheck();
   await changed(()=>layer("environment").check());
   await page.click('[data-view="parcel"]');
@@ -85,6 +97,10 @@ try {
   await layer("cut").uncheck();
   await viewer.locator("summary").click();
   await layer("stats").check();
+  await layer("highQuality").check();
+  await paint();
+  assert.equal(await layer("highQuality").isChecked(),true);
+  await layer("highQuality").uncheck();
   await layer("roof").check();
   await page.click('[data-view="parcel"]');
   await paint();
@@ -148,7 +164,7 @@ try {
   await page.waitForSelector('#view3d[data-state=ready] [role=status]:not(:empty)');
   assert.match(await viewer.locator("[role=status]").innerText(),/Aucun mur/);
   await layer("roof").check();
-  assert.match(await viewer.locator("[data-provenance]").innerText(),/contour rectangulaire/);
+  assert.match(await viewer.locator("[data-provenance]").innerText(),/contour extérieur fermé/);
   await layer("roof").uncheck();
   await page.evaluate(()=>document.dispatchEvent(new CustomEvent("plan-changed",{detail:{rooms:[]}})));
   assert.equal(await viewer.getAttribute("data-state"),"error");
@@ -158,12 +174,19 @@ try {
   const candidate = await (await page.request.get("/assets/examples/residential_floorplan.json")).json();
   await page.route("**/api/plan/generate", route => route.fulfill({json:{plan:{...candidate,source:"generated"},seconds:0}}));
   await page.fill("#nl-text","Maison résidentielle"); await page.click("#btn-generate");
-  await page.waitForFunction(()=>document.querySelectorAll("#plan-view rect").length===6);
+  await page.waitForFunction(()=>document.querySelectorAll('#plan-view [data-element-kind="room"]').length===6);
   await sceneReady();
   const imported = { ...candidate, source:"imported", plan_id:"calibrated-fixture", import_metadata:{
     image_width_px:1200,image_height_px:900,meters_per_pixel:.01,scale_status:"calibrated",scale_provenance:"Cote de test"} };
-  await page.route("**/api/plan/import", route => route.fulfill({json:{plan:imported,seconds:0}}));
-  await page.locator("#img-file").setInputFiles({name:"fixture.png",mimeType:"image/png",buffer:Buffer.from("fixture")});
+  await page.route("**/api/plan/import", route => route.fulfill({json:{plan:imported,warnings:[],seconds:0}}));
+  const image=await page.evaluate(()=>{
+    const canvas=document.createElement("canvas");
+    canvas.width=120; canvas.height=90;
+    return canvas.toDataURL().split(",")[1];
+  });
+  await page.click('[data-source="image"]');
+  await page.locator("#img-file").setInputFiles({name:"fixture.png",mimeType:"image/png",buffer:Buffer.from(image,"base64")});
+  await page.waitForSelector("#img-stage:visible");
   await page.click("#btn-import");
   await page.waitForFunction(()=>JSON.parse(document.querySelector("#plan-json").value).plan_id==="calibrated-fixture");
   await sceneReady();
@@ -179,6 +202,6 @@ try {
   await unavailable.goto("/?exemple=simple");
   await unavailable.waitForSelector('#view3d[data-state="error"]');
   assert.match(await unavailable.locator("#view3d [role=status]").innerText(),/WebGL/);
-  assert.equal(await unavailable.locator("#plan-view rect").count(),2);
+  assert.equal(await unavailable.locator('#plan-view [data-element-kind="room"]').count(),2);
   console.log("Desktop/mobile, four plans, camera, layers, picking, switching, WebGL fallback, thermal and local assets passed.");
 } finally { await browser.close(); }

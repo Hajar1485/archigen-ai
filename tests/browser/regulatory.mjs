@@ -10,7 +10,7 @@ await mkdir(output, {recursive:true});
 const browser = await chromium.launch({ headless:true, channel:process.env.BROWSER_CHANNEL || "msedge",
   executablePath:process.env.BROWSER_EXECUTABLE, args:["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"] });
 try {
-  const page = await browser.newPage({baseURL, viewport:{width:1440,height:1020}, deviceScaleFactor:1});
+  const page = await browser.newPage({baseURL, viewport:{width:1440,height:1020}, deviceScaleFactor:1,reducedMotion:"reduce"});
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   const panel = page.locator("#compliance-panel");
@@ -40,7 +40,15 @@ try {
   await ready();
   assert.ok(await panel.isHidden());
   const legacy = await planJSON();
+  const generatedBedroom=legacy.rooms.find(room=>room.type==="bedroom");
+  await page.selectOption("[data-walk-room]","room:"+generatedBedroom.id);
+  assert.equal(await page.getAttribute("[data-immersive]","aria-pressed"),"true");
+  assert.match(await page.locator("[data-room]").innerText(),/chambre.*m²/i);
+  await page.click("[data-exit-walk]");
+  assert.deepEqual(await planJSON(),legacy);
 
+  // The public layout hides this control. Expose it in this fixture to test the regulated workflow.
+  await page.locator(".regulatory-selection").evaluate(section => { section.hidden = false; });
   await page.selectOption("#reg-profile", "MA_HABITAT_ECONOMIQUE");
   await page.click("#btn-generate");
   await page.waitForFunction(() => document.querySelector("#error").textContent.includes("référence officielle"));
@@ -99,6 +107,7 @@ try {
     ctx.fillText("Séjour", 98, 122); ctx.fillText("Chambre", 245, 122);
     return canvas.toDataURL().split(",")[1];
   });
+  await page.click('[data-source="image"]');
   await page.locator("#img-file").setInputFiles({name:"releve-exemple.png",mimeType:"image/png",buffer:Buffer.from(drawing,"base64")});
   const overlay = page.locator("#img-overlay");
   await overlay.waitFor();
@@ -121,15 +130,31 @@ try {
   assert.match(await page.locator("#compliance-findings").textContent(), /hauteur libre/i);
   await page.locator("#compliance-evidence summary").first().click();
   const spaces = raster.plan.import_metadata.spaces ?? [];
+  const livingSpace=spaces.find(space=>space.room_ids.includes(room.id));
+  await ready();
+  await page.selectOption("[data-walk-room]",livingSpace ? "space:"+livingSpace.id : "room:"+room.id);
+  assert.equal(await page.getAttribute("[data-immersive]","aria-pressed"),"true");
+  const roomIds=livingSpace?.room_ids ?? [room.id];
+  const measured=raster.plan.rooms.filter(item=>roomIds.includes(item.id)).reduce((total,item)=>total+item.w*item.h,0);
+  const areaText=measured.toLocaleString("fr-FR",{maximumFractionDigits:2})+" m²";
+  assert.ok((await page.locator("[data-room]").innerText()).endsWith(areaText));
+  await page.click("[data-exit-walk]");
+  assert.deepEqual(await planJSON(),raster.plan);
   await page.selectOption("#compliance-principal",spaces.find(space => space.room_ids.includes(room.id))?.id ?? room.id);
   assert.ok(await page.locator("#compliance-download").isDisabled());
   const reevaluated = await response("/api/plan/compliance", () => page.click("#compliance-reevaluate"));
   const report = (await reevaluated.json()).regulation;
   assert.ok(reevaluated.ok(), await reevaluated.text());
-  assert.ok(report.compliance.findings.some(f => f.rule_id === "ECO-AREA" && f.status === "NON_COMPLIANT"));
+  const areaFinding=report.compliance.findings.find(f=>f.rule_id==="ECO-AREA" && f.status==="NON_COMPLIANT");
+  assert.ok(areaFinding);
+  assert.equal(areaFinding.required_value,12);
   assert.deepEqual(await planJSON(), raster.plan);
   await page.locator("#compliance-evidence summary").first().click();
-  assert.match(await page.locator("#compliance-findings").textContent(), /10,64 m².*12 m²/s);
+  await page.locator('.compliance-filter[data-status="NON_COMPLIANT"]').click();
+  const findings=await page.locator("#compliance-findings").textContent();
+  const evaluated=areaFinding.measured_value.toLocaleString("fr-FR",{maximumFractionDigits:4})+" "+areaFinding.unit;
+  assert.ok(findings.includes(evaluated));
+  assert.match(findings,/12 m²/);
   await ready();
   await page.click('#view3d [data-view="top"]');
   await paint();

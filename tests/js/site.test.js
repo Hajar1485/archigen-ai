@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Box3 } from "three";
+import { Box3, SRGBColorSpace, NoColorSpace } from "three";
 import { preparePlan } from "../../frontend/viewer/geometry.js";
 import { buildDetails } from "../../frontend/viewer/details.js";
 import { disposeTree } from "../../frontend/viewer/model.js";
@@ -9,6 +9,7 @@ import { roofBounds, siteLayout, overlaps } from "../../frontend/viewer/site-geo
 import { buildRoof } from "../../frontend/viewer/roof.js";
 import { buildEnvironment } from "../../frontend/viewer/environment.js";
 import { wallMeshGeometry } from "../../frontend/viewer/wall-mesh.js";
+import { createSurfaceLibrary, palette } from "../../frontend/viewer/materials.js";
 
 const raw = () =>
   JSON.parse(readFileSync(new URL("../../data/examples/residential_v2.json", import.meta.url)));
@@ -75,16 +76,16 @@ test("window divisions, door leaves, UVs and cut height remain in the real openi
   const wall = plan.walls.find((w) => w.openings.includes(window));
   const parts = buildDetails(plan, plan.height);
   const meshes = parts.parts.exterior.children.filter((m) => m.userData.openingId === window.id);
-  assert.equal(meshes.length, 6); // four strips, pane, one vertical division
+  assert.equal(meshes.length, 3); // batched frame, sill and pane
   for (const mesh of meshes) {
     const b = new Box3().setFromObject(mesh);
     assert.ok(b.min.y >= window.sill - 1e-6 && b.max.y <= window.sill + window.height + 1e-6);
     const s = (mesh.position.x - wall.x1) * wall.ux + (-mesh.position.z - wall.y1) * wall.uy;
     assert.ok(s >= window.offset && s <= window.offset + window.width);
   }
-  assert.ok(
-    parts.parts.exterior.children.filter((m) => m.userData.openingId === "entrance").length >= 5
-  );
+  let entranceParts=0;
+  parts.parts.exterior.traverse(m=>{if(m.isMesh && m.userData.openingId==="entrance") entranceParts++;});
+  assert.ok(entranceParts>=4);
   const cut = buildDetails(plan, 0.85);
   assert.ok(new Box3().setFromObject(cut.parts.exterior).max.y <= 0.850001);
   const geometry = wallMeshGeometry([{ a: 0, b: 3, bottom: 0, top: 2 }], 0.2);
@@ -93,4 +94,37 @@ test("window divisions, door leaves, UVs and cut height remain in the real openi
   geometry.dispose();
   disposeTree(parts.root);
   disposeTree(cut.root);
+});
+
+test("inside wall finish assigns only inward triangles without changing the wall surface", () => {
+  const bands = [{a:0,b:3,bottom:0,top:2.7}];
+  const plain = wallMeshGeometry(bands,.2);
+  for(const inward of [-1,1]) {
+    const sided = wallMeshGeometry(bands,.2,inward);
+    assert.deepEqual(sided.attributes.position.array,plain.attributes.position.array);
+    assert.equal(sided.index.count,plain.attributes.position.count);
+    const group = sided.groups.find(g=>g.materialIndex===1);
+    assert.equal(group.count,6);
+    for(let i=group.start;i<group.start+group.count;i++) {
+      assert.equal(sided.attributes.normal.getZ(sided.index.getX(i)),inward);
+    }
+    sided.dispose();
+  }
+  plain.dispose();
+});
+
+test("surface library shares map data and preserves metric catalog repeats", () => {
+  const library = createSurfaceLibrary();
+  const plaster = palette({},library)(null,"plaster");
+  const custom = palette({lime:{kind:"plaster",repeat_m:1.45}},library)("lime","plaster");
+  assert.equal(plaster.map.source,custom.map.source);
+  assert.equal(plaster.map.colorSpace,SRGBColorSpace);
+  assert.equal(plaster.normalMap.colorSpace,NoColorSpace);
+  assert.equal(plaster.roughnessMap.colorSpace,NoColorSpace);
+  assert.equal(custom.map.repeat.x,1/1.45);
+  assert.equal(plaster.map.repeat.x,1/.8);
+  for(const map of [custom.map,custom.normalMap,custom.roughnessMap]) map.dispose();
+  custom.dispose();
+  plaster.dispose();
+  library.dispose();
 });

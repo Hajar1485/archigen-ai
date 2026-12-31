@@ -107,7 +107,15 @@ export function preparePlan(plan) {
     w.end = w.length + endAllowance(w, walls, w.x2, w.y2, false);
     if (w.end <= w.start) { w.start = 0; w.end = w.length; }
   }
-  return { floors, walls, height, site: plan.site, design: plan.visualization ?? {} };
+  return { floors, walls, height, site: plan.site, design: plan.visualization ?? {},
+    spaces: plan.import_metadata?.spaces ?? [] };
+}
+
+export function doorDimensions(plan,wall,opening){
+  const spec=plan.design.doors?.[opening.id] ?? {};
+  return {trim:Math.min(spec.frame_width ?? .045,opening.width/5,opening.height/5),
+    thickness:Math.min(spec.leaf_thickness ?? .04,wall.thickness),fromEnd:spec.hinge==="end",
+    operation:spec.operation};
 }
 
 export function boxOnWall(wall, a, b, bottom, top, depth = wall.thickness) {

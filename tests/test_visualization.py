@@ -22,7 +22,9 @@ def enriched():
     return json.loads((EXAMPLES / "residential_v2.json").read_text(encoding="utf-8"))
 
 
-def test_enriched_contract_and_thermal_equivalence(enriched):
+@pytest.mark.parametrize("roof_kind", ["gable", "hip"])
+def test_enriched_contract_and_thermal_equivalence(enriched, roof_kind):
+    enriched["visualization"]["roof"]["kind"] = roof_kind
     schema = json.loads((SCHEMAS / "floorplan.schema.json").read_bytes())
     Draft202012Validator(schema).validate(enriched)
     plan = Plan.model_validate(enriched)

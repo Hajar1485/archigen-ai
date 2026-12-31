@@ -369,25 +369,49 @@
         <div class="viewer-stage">
           <div class="scene-host"></div>
           <output class="room-readout" data-room></output>
+          <div class="walk-overlay" data-walk-panel hidden>
+            <div class="walk-pad" role="group" aria-label="Se déplacer">
+              <button type="button" data-walk-move="arrowup" aria-label="Avancer">↑</button>
+              <button type="button" data-walk-move="arrowleft" aria-label="Aller à gauche">←</button>
+              <button type="button" data-walk-move="arrowdown" aria-label="Reculer">↓</button>
+              <button type="button" data-walk-move="arrowright" aria-label="Aller à droite">→</button>
+            </div>
+            <button type="button" data-walk-door hidden>Ouvrir la porte · E</button>
+            <button type="button" data-exit-walk>Quitter la visite</button>
+          </div>
           <div class="viewer-message"><span role="status">Chargez un exemple ou validez un plan pour afficher sa maquette.</span>
             <button type="button" data-retry hidden>Relancer la vue 3D</button>
           </div>
         </div>
         <fieldset class="viewer-controls" disabled><legend>Affichage de la maquette</legend>
           <div class="viewer-buttons">
+            <button type="button" data-mode="architectural" aria-pressed="true">Architectural</button>
+            <button type="button" data-mode="realistic" aria-pressed="false">Réaliste</button>
+            <button type="button" data-immersive aria-pressed="false">Visite immersive</button>
+            <button type="button" data-view="inside">Vue intérieure</button>
             <button type="button" data-view="iso">Vue maison</button>
             <button type="button" data-view="parcel">Vue parcelle</button>
             <button type="button" data-view="top">Vue de dessus</button>
             <button type="button" data-view="reset">Recentrer</button>
           </div>
           <div class="viewer-layers">
+            <label>Aller à <select data-walk-room><option value="">Choisir une pièce…</option></select></label>
+            <label>Style <select data-appearance="style">
+              <option value="">Finitions du plan</option><option value="moderne">Moderne</option>
+              <option value="traditionnel">Traditionnel</option><option value="mediterraneen">Méditerranéen</option>
+              <option value="minimaliste">Minimaliste</option></select></label>
+            <label>Profil <select data-appearance="profile">
+              <option value="auto">Plan ou style</option><option value="flat">Toit plat</option>
+              <option value="gable">Deux pans</option><option value="hip">Croupes</option></select></label>
+            <label><input type="checkbox" data-layer="terrace" checked> Finition terrasse</label>
             <label><input type="checkbox" data-layer="exterior" checked> Façades</label>
             <label><input type="checkbox" data-layer="interior" checked> Cloisons</label>
             <label><input type="checkbox" data-layer="floors" checked> Sols</label>
             <label><input type="checkbox" data-layer="details" checked> Détails architecturaux</label>
-            <label><input type="checkbox" data-layer="furniture" checked> Mobilier</label>
+            <label><input type="checkbox" data-layer="furniture" checked> Meubler les pièces</label>
             <label><input type="checkbox" data-layer="roof"> Toiture</label>
             <label><input type="checkbox" data-layer="environment"> Environnement</label>
+            <label><input type="checkbox" data-layer="boundary" disabled> Muret illustratif</label>
             <label><input type="checkbox" data-layer="grid" checked> Grille</label>
             <label><input type="checkbox" data-layer="cut"> Vue en coupe</label>
           </div>
@@ -395,13 +419,18 @@
             <div class="viewer-layers">
               <label><input type="checkbox" data-layer="wire"> Mode filaire</label>
               <label><input type="checkbox" data-layer="axes"> Axes XYZ</label>
+              <label><input type="checkbox" data-layer="highQuality"> Qualité graphique élevée</label>
               <label><input type="checkbox" data-layer="stats"> Statistiques</label>
             </div>
             <output data-stats hidden></output>
           </details>
         </fieldset>
         <small class="viewer-note" data-provenance></small>
-        <div class="viewer-footer">Glisser pour tourner · Clic droit pour déplacer · Molette pour zoomer · Cliquer sur un sol pour lire sa surface</div>
+        <div class="viewer-footer" data-orbit-guide>Glisser pour tourner · Clic droit pour déplacer · Molette pour zoomer · Cliquer sur un sol pour lire sa surface</div>
+        <div class="viewer-footer" id="walk-guide" hidden>
+          <span class="walk-keyboard">ZQSD, WASD ou flèches · Glisser pour regarder · E pour la porte · Échap pour quitter</span>
+          <span class="walk-touch">Maintenir une flèche pour marcher · Glisser pour regarder</span>
+        </div>
       </section>
     </div>
       <div class="panel json-panel">
