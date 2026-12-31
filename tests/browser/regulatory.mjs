@@ -145,11 +145,15 @@ try {
   const reevaluated = await response("/api/plan/compliance", () => page.click("#compliance-reevaluate"));
   const report = (await reevaluated.json()).regulation;
   assert.ok(reevaluated.ok(), await reevaluated.text());
-  assert.ok(report.compliance.findings.some(f => f.rule_id === "ECO-AREA" && f.status === "NON_COMPLIANT"));
+  const areaFinding=report.compliance.findings.find(f=>f.rule_id==="ECO-AREA" && f.status==="NON_COMPLIANT");
+  assert.ok(areaFinding);
+  assert.equal(areaFinding.required_value,12);
   assert.deepEqual(await planJSON(), raster.plan);
   await page.locator("#compliance-evidence summary").first().click();
+  await page.locator('.compliance-filter[data-status="NON_COMPLIANT"]').click();
   const findings=await page.locator("#compliance-findings").textContent();
-  assert.ok(findings.includes(areaText));
+  const evaluated=areaFinding.measured_value.toLocaleString("fr-FR",{maximumFractionDigits:4})+" "+areaFinding.unit;
+  assert.ok(findings.includes(evaluated));
   assert.match(findings,/12 m²/);
   await ready();
   await page.click('#view3d [data-view="top"]');
