@@ -83,9 +83,9 @@ test("window divisions, door leaves, UVs and cut height remain in the real openi
     const s = (mesh.position.x - wall.x1) * wall.ux + (-mesh.position.z - wall.y1) * wall.uy;
     assert.ok(s >= window.offset && s <= window.offset + window.width);
   }
-  assert.ok(
-    parts.parts.exterior.children.filter((m) => m.userData.openingId === "entrance").length >= 4
-  );
+  let entranceParts=0;
+  parts.parts.exterior.traverse(m=>{if(m.isMesh && m.userData.openingId==="entrance") entranceParts++;});
+  assert.ok(entranceParts>=4);
   const cut = buildDetails(plan, 0.85);
   assert.ok(new Box3().setFromObject(cut.parts.exterior).max.y <= 0.850001);
   const geometry = wallMeshGeometry([{ a: 0, b: 3, bottom: 0, top: 2 }], 0.2);

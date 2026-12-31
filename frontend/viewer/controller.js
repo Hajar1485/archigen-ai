@@ -6,6 +6,11 @@ export function connectViewer(root) {
   const retry = root.querySelector("[data-retry]");
   const roomInfo = root.querySelector("[data-room]");
   const controls = root.querySelector("fieldset");
+  const roomSelect=root.querySelector("[data-walk-room]");
+  const walkButton=root.querySelector("[data-immersive]");
+  const orbitGuide=root.querySelector("[data-orbit-guide]");
+  const walkGuide=root.querySelector("#walk-guide");
+  const reset=root.querySelector('[data-view="reset"]');
   const signal = new AbortController();
   let scene, latest, revision = 0, highlights = [];
   const stats=root.querySelector("[data-stats]");
@@ -57,12 +62,30 @@ export function connectViewer(root) {
       if (id !== revision) return;
       scene ??= new PlanScene(host, room => {
         roomInfo.textContent = room ? room.name + " · " + room.area.toLocaleString("fr-FR",{maximumFractionDigits:2}) + " m²" : "";
-      }, () => fail("Le contexte graphique a été interrompu. Vous pouvez relancer la vue 3D."));
+      }, () => fail("Le contexte graphique a été interrompu. Vous pouvez relancer la vue 3D."),{
+        panel:root.querySelector("[data-walk-panel]"),
+        active(active){
+          walkButton.setAttribute("aria-pressed",String(active));
+          orbitGuide.hidden=active;
+          walkGuide.hidden=!active;
+          reset.textContent=active?"Repartir du départ":"Recentrer";
+          if(!active){
+            roomSelect.value="";
+            message.textContent="";
+          }
+        },
+        notice(text){message.textContent=text;},
+        exitFocus(){walkButton.focus({preventScroll:true});}
+      });
       scene.onStats=metrics=>{
         stats.textContent=metrics.vertices+" sommets · "+metrics.triangles+" triangles · "+metrics.calls+
           " appels de dessin · "+metrics.geometries+" géométries GPU · "+metrics.textures+" textures";
       };
       scene.load(geometry,state);
+      roomSelect.replaceChildren(new Option("Choisir une pièce…",""));
+      for(const room of scene.walk.world.rooms){
+        roomSelect.add(new Option(room.name+" · "+room.area.toLocaleString("fr-FR",{maximumFractionDigits:2})+" m²",room.id));
+      }
       scene.setComplianceHighlights(highlights);
       updateNotes();
       root.dataset.state = "ready";
@@ -82,6 +105,14 @@ export function connectViewer(root) {
   }, {signal:signal.signal});
   root.addEventListener("click",e => {
     if (e.target.closest("[data-retry]")) load(latest);
+    if(scene && e.target.closest("[data-immersive]")){
+      if(scene.walk.active) scene.exitWalk(); else scene.startWalk();
+      return;
+    }
+    if(scene && e.target.closest("[data-exit-walk]")){
+      scene.exitWalk();
+      return;
+    }
     const mode=e.target.closest("[data-mode]")?.dataset.mode;
     if(scene && mode) {
       state.realistic=mode==="realistic";
@@ -92,7 +123,7 @@ export function connectViewer(root) {
       }
       for (const button of root.querySelectorAll("[data-mode]")) button.setAttribute("aria-pressed",String(button.dataset.mode===mode));
       scene.display(state);
-      scene.view("iso");
+      scene.view("iso",true);
       updateNotes();
     }
     const preset = e.target.closest("[data-view]")?.dataset.view;
@@ -103,10 +134,16 @@ export function connectViewer(root) {
         scene.display(state);
         updateNotes();
       }
-      scene.view(preset === "reset" ? "iso" : preset);
+      if(preset==="reset" && scene.walk.active) scene.startWalk(undefined,true);
+      else scene.view(preset==="reset" ? "iso" : preset,true);
     }
   },{signal:signal.signal});
   root.addEventListener("change", e => {
+    if(scene && e.target===roomSelect && roomSelect.value){
+      scene.startWalk(roomSelect.value);
+      roomSelect.value="";
+      return;
+    }
     const appearance=e.target.dataset.appearance;
     if(appearance==="style" || appearance==="profile"){
       state[appearance]=e.target.value;
@@ -117,7 +154,7 @@ export function connectViewer(root) {
     const key = e.target.dataset.layer;
     if (!Object.hasOwn(state,key)) return;
     state[key] = e.target.checked;
-    roomInfo.textContent = "";
+    if(!scene?.walk.active) roomInfo.textContent = "";
     scene?.display(state);
     if(scene) updateNotes();
   },{signal:signal.signal});

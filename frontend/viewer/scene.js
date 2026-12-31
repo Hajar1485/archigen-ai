@@ -8,13 +8,15 @@ import { buildRoof } from "./roof.js";
 import { buildEnvironment } from "./environment.js";
 import { roomBounds } from "./interior-layout.js";
 import { furnishPlan } from "./furniture-layout.js";
+import { createWalkWorld } from "./walk-world.js";
+import { WalkControls } from "./walk-controls.js";
 
 const complianceColors = {
   COMPLIANT: 0x248452, NON_COMPLIANT: 0xce372e, NOT_VERIFIABLE: 0xd38b26, NOT_APPLICABLE: 0x7c8594,
 };
 
 export class PlanScene {
-  constructor(host, onRoom, onContextLoss) {
+  constructor(host, onRoom, onContextLoss, visit) {
     this.host = host;
     this.highlights = [];
     this.overlays = [];
@@ -38,6 +40,14 @@ export class PlanScene {
     this.controls = new OrbitControls(this.camera, renderer.domElement);
     this.controls.maxPolarAngle = Math.PI / 2 - 0.035;
     this.controls.addEventListener("change", () => this.invalidate());
+    this.controls.addEventListener("start",()=>{this.orbitTransition=null;});
+    renderer.domElement.tabIndex=0;
+    this.walk=new WalkControls(renderer.domElement,visit.panel,{
+      render:()=>this.invalidate(), room:onRoom, active:visit.active, notice:visit.notice,
+      exit:()=>this.exitWalk()
+    });
+    this.reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
+    this.onWalkExit=visit.exitFocus;
     this.ambient = new THREE.HemisphereLight(0xf3f7ff, 0xc1b39c, 1.05);
     this.scene.add(this.ambient);
     this.sun = new THREE.DirectionalLight(0xffedd5, 2.5);
@@ -54,7 +64,8 @@ export class PlanScene {
     let start;
     canvas.addEventListener("pointerdown", e => { start = [e.clientX, e.clientY]; }, options);
     canvas.addEventListener("pointerup", e => {
-      if (!start || Math.hypot(e.clientX-start[0], e.clientY-start[1]) > 4 || e.button !== 0) return;
+      if (this.walk.active || this.orbitTransition || !start ||
+          Math.hypot(e.clientX-start[0], e.clientY-start[1]) > 4 || e.button !== 0) return;
       const rect = canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
       ray.setFromCamera(new THREE.Vector2(2*(e.clientX-rect.left)/rect.width-1, 1-2*(e.clientY-rect.top)/rect.height), this.camera);
       const groups = Object.values(this.model.layers).filter(g => g.visible);
@@ -74,20 +85,27 @@ export class PlanScene {
     this.renderer.setSize(w,h,false);
     this.camera.aspect = w/h;
     this.camera.updateProjectionMatrix();
-    if (this.bounds) this.view(this.preset);
+    if (this.bounds && !this.walk.active) this.view(this.preset);
     this.invalidate();
   }
 
   invalidate() {
     if (this.frame || this.disposed) return;
-    this.frame = requestAnimationFrame(() => {
+    this.frame = requestAnimationFrame(now => {
       this.frame = 0;
       if (this.host.clientWidth && this.host.clientHeight) {
-        this.camera.near=Math.max(.004,this.camera.position.distanceTo(this.controls.target)/250);
+        let next=false;
+        if(this.walk.active){
+          const update=this.walk.update(now,this.camera);
+          if(update.doorChanged) this.syncDoors();
+          next=update.next;
+        } else if(this.orbitTransition) next=this.advanceOrbit(now);
+        this.camera.near=this.walk.active ? .034 : Math.max(.004,this.camera.position.distanceTo(this.controls.target)/250);
         this.camera.updateProjectionMatrix();
-        if(this.preset==="inside") this.updateDaylight();
+        if(this.preset==="inside" || this.walk.active) this.updateDaylight();
         this.renderer.render(this.scene,this.camera);
         if(this.showStats) this.reportStats();
+        if(next) this.invalidate();
       }
     });
   }
@@ -107,6 +125,8 @@ export class PlanScene {
   }
 
   load(plan, state) {
+    this.walk.stop();
+    this.orbitTransition=null;
     this.clearComplianceHighlights();
     if(this.environment) disposeTree(this.environment.root);
     if(this.roof) disposeTree(this.roof.root);
@@ -115,6 +135,7 @@ export class PlanScene {
     this.plan = plan;
     this.furniture = furnishPlan(plan);
     this.environment=buildEnvironment(plan,this.surfaces);
+    this.walk.setWorld(createWalkWorld(plan,this.environment.layout,this.furniture));
     this.style = state.style;
     this.model = buildModel(plan, false, this.surfaces,state.style,this.environment.layout,this.furniture);
     this.scene.add(this.model.root);
@@ -175,6 +196,7 @@ export class PlanScene {
       this.style=state.style;
       this.model = buildModel(this.plan, state.cut, this.surfaces,state.style,this.environment.layout,this.furniture);
       this.scene.add(this.model.root);
+      this.syncDoors();
       this.cut = state.cut;
       this.setComplianceHighlights(this.highlights);
     }
@@ -184,6 +206,11 @@ export class PlanScene {
     details.parts.exterior.visible=state.exterior;
     details.parts.interior.visible=state.interior;
     details.parts.furniture.visible=state.furniture && state.floors;
+    this.walk.world.configure(state.environment,state.details && details.parts.furniture.visible,
+      state.cut?Math.min(.85,this.plan.height):this.plan.height);
+    if(this.walk.active && !this.walk.world.valid(this.walk.pose)){
+      if(!this.startWalk(this.walk.currentRoom?.id) && !this.startWalk()) this.exitWalk();
+    }
     this.realistic=state.realistic;
     this.environment.context.visible=state.realistic;
     this.environment.boundary.visible=state.boundary;
@@ -267,7 +294,8 @@ export class PlanScene {
 
 
   updateDaylight() {
-    const inside = this.realistic && this.preset==="inside";
+    const inside = this.realistic &&
+      (this.preset==="inside" || (this.walk.active && this.walk.world.roomAt(this.walk.pose)));
     const position=this.camera.position;
     const room=inside && this.plan?.floors.find(room=>{
       const [x,y,endX,endY]=roomBounds(room);
@@ -283,7 +311,65 @@ export class PlanScene {
     this.sun.shadow.intensity = this.realistic ? .92 : 1;
   }
 
-  view(preset = "iso") {
+  syncDoors() {
+    for(const [id,pivot] of this.model.details.doors){
+      pivot.rotation.y=this.walk.world.doors.get(id)?.angle ?? 0;
+    }
+    this.renderer.shadowMap.needsUpdate=true;
+  }
+
+  startWalk(roomId,reset=false){
+    const active=this.walk.active;
+    if(!this.walk.enter(roomId,reset)) return false;
+    if(!active) this.previousView=this.preset;
+    this.orbitTransition=null;
+    this.controls.enabled=false;
+    this.preset="immersive";
+    this.camera.fov=53;
+    this.camera.updateProjectionMatrix();
+    this.walk.update(performance.now(),this.camera);
+    this.jumpCamera();
+    this.invalidate();
+    return true;
+  }
+
+  exitWalk(){
+    if(this.walk.active){
+      this.view(this.previousView ?? "iso",true);
+      this.onWalkExit();
+    }
+  }
+
+  jumpCamera(){
+    if(this.reducedMotion.matches) return;
+    this.host.classList.remove("viewer-camera-arrive");
+    // Restart the short fade when switching rooms or crossing an interior wall.
+    void this.host.offsetWidth;
+    this.host.classList.add("viewer-camera-arrive");
+  }
+
+  advanceOrbit(now){
+    const t=this.orbitTransition;
+    const s=Math.min(1,(now-t.started)/320);
+    const fade=s*s*(3-2*s);
+    this.controls.target.copy(t.fromTarget).lerp(t.target,fade);
+    const arc=new THREE.Spherical(
+      THREE.MathUtils.lerp(t.from.radius,t.to.radius,fade),
+      THREE.MathUtils.lerp(t.from.phi,t.to.phi,fade),t.from.theta+t.turn*fade
+    );
+    this.camera.position.setFromSpherical(arc).add(this.controls.target);
+    this.controls.update();
+    if(s===1) this.orbitTransition=null;
+    return s<1;
+  }
+
+  view(preset = "iso", animate=false) {
+    const jump=this.walk.active || this.preset==="inside" || preset==="inside";
+    const animateOrbit=animate && !jump && !this.reducedMotion.matches;
+    this.orbitTransition=null;
+    this.walk.stop();
+    this.controls.enabled=true;
+    this.camera.fov=37;
     this.preset = preset;
     this.updateDaylight();
     const box=preset==="parcel"?this.parcelBounds:this.bounds.clone();
@@ -296,7 +382,9 @@ export class PlanScene {
       this.controls.minDistance=.01;
       this.camera.position.set(x-w*.32,h,z+d*.32);
       this.controls.target.set(x+w*.22,h-.10,z-d*.22);
+      this.camera.updateProjectionMatrix();
       this.controls.update();
+      if(animate) this.jumpCamera();
       this.invalidate();
       return;
     }
@@ -304,8 +392,16 @@ export class PlanScene {
     const eye=preset==="parcel" || this.realistic ? [...directions[this.environment.layout.edge]] : undefined;
     if(eye && this.realistic) eye[1]=preset==="parcel" ? .72 : .33;
     const fit = frameBounds(box,this.camera.aspect,this.camera.fov,preset === "top",eye);
-    this.camera.position.copy(fit.position);
-    this.controls.target.copy(fit.center);
+    if(animateOrbit){
+      const from=new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.controls.target));
+      const to=new THREE.Spherical().setFromVector3(fit.position.clone().sub(fit.center));
+      const turn=THREE.MathUtils.euclideanModulo(to.theta-from.theta+Math.PI,2*Math.PI)-Math.PI;
+      this.orbitTransition={from,to,turn,fromTarget:this.controls.target.clone(),target:fit.center,started:performance.now()};
+    } else {
+      this.camera.position.copy(fit.position);
+      this.controls.target.copy(fit.center);
+      if(animate) this.jumpCamera();
+    }
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this.invalidate();
@@ -317,6 +413,7 @@ export class PlanScene {
     this.observer.disconnect();
     this.abort.abort();
     this.clearComplianceHighlights();
+    this.walk.dispose();
     this.controls.dispose();
     if(this.environment) disposeTree(this.environment.root);
     if(this.roof) disposeTree(this.roof.root);

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { boxOnWall, solidBands } from "./geometry.js";
+import { boxOnWall, doorDimensions, solidBands } from "./geometry.js";
 import { boxFactory, palette } from "./materials.js";
 
 // Batch each bay by material while preserving its opening metadata for highlights.
@@ -42,7 +42,7 @@ function mergeJoinery(group, pieces) {
 
 export function buildDetails(plan, cap, mat = palette(plan.design.materials), style) {
   const root = new THREE.Group(),
-    parts = {},
+    parts = {}, doors=new Map(),
     box = boxFactory();
   for (const k of ["exterior", "interior", "furniture"]) {
     parts[k] = new THREE.Group();
@@ -71,18 +71,20 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
         high = low + o.height;
       if (low >= cap) continue;
       const spec = (isDoor ? plan.design.doors : plan.design.windows)?.[o.id] ?? {};
-      const trim = Math.min(spec.frame_width ?? .045,o.width/5,o.height/5);
+      const dimensions=isDoor ? doorDimensions(plan,w,o) : null;
+      const trim = dimensions?.trim ?? Math.min(spec.frame_width ?? .045,o.width/5,o.height/5);
       const depth = Math.min(spec.frame_depth ?? 0.07, w.thickness);
       const group = parts[w.exterior ? "exterior" : "interior"], pieces = [];
+      let target=group, batch=pieces;
       function piece(start, end, lo, hi, d, material, shift = 0) {
         hi = Math.min(cap, hi);
         if (hi <= lo || end <= start) return;
         const s = boxOnWall(w, start, end, lo, hi, d);
         s.position[0] += shift * w.uy;
         s.position[2] += shift * w.ux;
-        const m = box(group, s.position, s.size, material, s.angle);
+        const m = box(target, s.position, s.size, material, s.angle);
         m.userData = { openingId: o.id, wallId: w.id };
-        pieces.push(m);
+        batch.push(m);
         return m;
       }
       if (o.kind !== "window" && low === 0) {
@@ -103,9 +105,7 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
       piece(b - trim, b, low, high, depth, frame);
       piece(a + trim, b - trim, high - trim, high, depth, frame);
       if (isDoor) {
-        const thickness = Math.min(spec.leaf_thickness ?? 0.04, w.thickness);
-        const leafColor=w.exterior ? undefined : style?.trim==="veneer" ? "#b28760" : "#c4a984";
-        piece(a+trim,b-trim,low+.008,high-trim,thickness,mat(spec.leaf_material,"veneer",false,leafColor));
+        const {thickness,fromEnd}=dimensions;
         const lining=Math.min(.017,trim*.42);
         const liningDepth=Math.max(0,(w.thickness-depth)/2);
         for(const side of [-1,1]) if(liningDepth>.007){
@@ -114,6 +114,19 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
           piece(b-lining,b,low,high,liningDepth,frame,shift);
           piece(a+lining,b-lining,high-lining,high,liningDepth,frame,shift);
         }
+        const pivot=new THREE.Group(), leafPieces=[];
+        target=pivot;batch=leafPieces;
+        const leafColor=w.exterior ? undefined : style?.trim==="veneer" ? "#b28760" : "#c4a984";
+        piece(a+trim,b-trim,low+.008,high-trim,thickness,mat(spec.leaf_material,"veneer",false,leafColor));
+        function finishDoor(){
+          mergeJoinery(pivot,leafPieces);
+          const hinge=fromEnd ? b-trim : a+trim;
+          const origin=boxOnWall(w,hinge,hinge,0,0).position;
+          pivot.position.fromArray(origin);
+          for(const child of pivot.children) child.position.sub(pivot.position);
+          group.add(pivot);
+          doors.set(o.id,pivot);
+        }
         if (w.exterior && !spec.leaf_material) {
           for (const side of [-1,1]) for (const fraction of [.25,.5,.75]) {
             const at=low+o.height*fraction;
@@ -121,11 +134,10 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
           }
         }
         const openWidth=o.width-2*trim;
-        if(openWidth<.18 || o.height<.5){mergeJoinery(group,pieces); continue;}
+        if(openWidth<.18 || o.height<.5){finishDoor();mergeJoinery(group,pieces);continue;}
         const rose=Math.min(.049,openWidth*.20,o.height*.18);
         const inset=Math.min(.075,openWidth*.27);
         const slides=spec.operation==="sliding";
-        const fromEnd=spec.hinge==="end";
         const latch=fromEnd?a+trim+inset:b-trim-inset;
         const h=low+Math.min(1.01,o.height*.54);
         const metal=mat(null,"metal",false,"#8b8a82");
@@ -138,6 +150,7 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
           piece(Math.min(latch,tip)-.010,Math.max(latch,tip)+.010,h-.010,h+.010,.021,metal,
             side*(surface+.006+projection));
         }
+        finishDoor();
       } else {
         const sillHeight=Math.min(.025,trim*.62);
         const sill=mat(null,"limestone",false,"#c0b7a7");
@@ -163,5 +176,5 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
       }
       mergeJoinery(group,pieces);
     }
-  return { root, parts };
+  return { root, parts, doors };
 }

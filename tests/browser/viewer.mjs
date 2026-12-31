@@ -10,7 +10,7 @@ const browser = await chromium.launch({ headless:true,
   channel:process.env.BROWSER_CHANNEL || "msedge", executablePath:process.env.BROWSER_EXECUTABLE,
   args:["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"] });
 try {
-  const page = await browser.newPage({baseURL,viewport:{width:1360,height:920},deviceScaleFactor:1});
+  const page = await browser.newPage({baseURL,viewport:{width:1360,height:920},deviceScaleFactor:1,reducedMotion:"reduce"});
   const errors = [], missing = [], external = [];
   page.on("console", msg => {if(msg.type()==="error") errors.push(msg.text());});
   page.on("pageerror", err => errors.push(err.message));

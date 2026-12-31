@@ -88,7 +88,9 @@ test("small and normal door assemblies preserve horizontal extent and finish flo
   for(const width of [.09,.8]){
     door.width=width;
     const plan=preparePlan(raw), details=buildDetails(plan,plan.height);
-    const pieces=details.parts.interior.children.filter(o=>o.userData.openingId===door.id);
+    details.root.updateMatrixWorld(true);
+    const pieces=[];
+    details.parts.interior.traverse(o=>{if(o.isMesh && o.userData.openingId===door.id) pieces.push(o);});
     const wall=plan.walls.find(w=>w.id===door.wall_id);
     for(const object of pieces){
       const b=new Box3().setFromObject(object);

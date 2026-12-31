@@ -111,6 +111,13 @@ export function preparePlan(plan) {
     spaces: plan.import_metadata?.spaces ?? [] };
 }
 
+export function doorDimensions(plan,wall,opening){
+  const spec=plan.design.doors?.[opening.id] ?? {};
+  return {trim:Math.min(spec.frame_width ?? .045,opening.width/5,opening.height/5),
+    thickness:Math.min(spec.leaf_thickness ?? .04,wall.thickness),fromEnd:spec.hinge==="end",
+    operation:spec.operation};
+}
+
 export function boxOnWall(wall, a, b, bottom, top, depth = wall.thickness) {
   const s = (a + b) / 2;
   return { size: [b - a, top - bottom, depth], angle: wall.angle,

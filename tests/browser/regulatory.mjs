@@ -10,7 +10,7 @@ await mkdir(output, {recursive:true});
 const browser = await chromium.launch({ headless:true, channel:process.env.BROWSER_CHANNEL || "msedge",
   executablePath:process.env.BROWSER_EXECUTABLE, args:["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"] });
 try {
-  const page = await browser.newPage({baseURL, viewport:{width:1440,height:1020}, deviceScaleFactor:1});
+  const page = await browser.newPage({baseURL, viewport:{width:1440,height:1020}, deviceScaleFactor:1,reducedMotion:"reduce"});
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   const panel = page.locator("#compliance-panel");
@@ -40,6 +40,12 @@ try {
   await ready();
   assert.ok(await panel.isHidden());
   const legacy = await planJSON();
+  const generatedBedroom=legacy.rooms.find(room=>room.type==="bedroom");
+  await page.selectOption("[data-walk-room]","room:"+generatedBedroom.id);
+  assert.equal(await page.getAttribute("[data-immersive]","aria-pressed"),"true");
+  assert.match(await page.locator("[data-room]").innerText(),/chambre.*m²/i);
+  await page.click("[data-exit-walk]");
+  assert.deepEqual(await planJSON(),legacy);
 
   await page.selectOption("#reg-profile", "MA_HABITAT_ECONOMIQUE");
   await page.click("#btn-generate");
@@ -121,6 +127,13 @@ try {
   assert.match(await page.locator("#compliance-findings").textContent(), /hauteur libre/i);
   await page.locator("#compliance-evidence summary").first().click();
   const spaces = raster.plan.import_metadata.spaces ?? [];
+  const livingSpace=spaces.find(space=>space.room_ids.includes(room.id));
+  await ready();
+  await page.selectOption("[data-walk-room]",livingSpace ? "space:"+livingSpace.id : "room:"+room.id);
+  assert.equal(await page.getAttribute("[data-immersive]","aria-pressed"),"true");
+  assert.match(await page.locator("[data-room]").innerText(),/10,64 m²/);
+  await page.click("[data-exit-walk]");
+  assert.deepEqual(await planJSON(),raster.plan);
   await page.selectOption("#compliance-principal",spaces.find(space => space.room_ids.includes(room.id))?.id ?? room.id);
   assert.ok(await page.locator("#compliance-download").isDisabled());
   const reevaluated = await response("/api/plan/compliance", () => page.click("#compliance-reevaluate"));
