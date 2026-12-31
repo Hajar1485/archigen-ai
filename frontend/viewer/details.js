@@ -2,43 +2,7 @@ import * as THREE from "three";
 import { boxOnWall, doorDimensions, solidBands } from "./geometry.js";
 import { boxFactory, palette } from "./materials.js";
 
-// Batch each bay by material while preserving its opening metadata for highlights.
-function mergeJoinery(group, pieces) {
-  const materials=new Map();
-  for(const mesh of pieces){
-    const batch=materials.get(mesh.material) ?? [];
-    batch.push(mesh);materials.set(mesh.material,batch);
-  }
-  for(const [material,parts] of materials){
-    if(parts.length<2) continue;
-    const origin=parts[0].position.clone(), positions=[], normals=[], uvs=[];
-    for(const part of parts){
-      const {position,normal,uv}=part.geometry.attributes;
-      const vector=new THREE.Vector3(), up=new THREE.Vector3(0,1,0);
-      const offset=part.position.clone().sub(origin);
-      const indices=part.geometry.index;
-      for(let i=0;i<indices.count;i++){
-        const index=indices.getX(i);
-        vector.fromBufferAttribute(position,index).applyAxisAngle(up,part.rotation.y).add(offset);
-        positions.push(vector.x,vector.y,vector.z);
-        vector.fromBufferAttribute(normal,index).applyAxisAngle(up,part.rotation.y);
-        normals.push(vector.x,vector.y,vector.z);
-        uvs.push(uv.getX(index),uv.getY(index));
-      }
-      part.removeFromParent();
-    }
-    const geometry=new THREE.BufferGeometry();
-    geometry.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
-    geometry.setAttribute("normal",new THREE.Float32BufferAttribute(normals,3));
-    geometry.setAttribute("uv",new THREE.Float32BufferAttribute(uvs,2));
-    const mesh=new THREE.Mesh(geometry,material);
-    mesh.position.copy(origin);
-    mesh.castShadow=parts[0].castShadow;
-    mesh.receiveShadow=true;
-    mesh.userData=parts[0].userData;
-    group.add(mesh);
-  }
-}
+import { mergeMaterials } from "./mesh-batches.js";
 
 export function buildDetails(plan, cap, mat = palette(plan.design.materials), style) {
   const root = new THREE.Group(),
@@ -96,7 +60,7 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
         piece(a,a+edge,low,high,w.thickness,lining);
         piece(b-edge,b,low,high,w.thickness,lining);
         piece(a+edge,b-edge,high-edge,high,w.thickness,lining);
-        mergeJoinery(group,pieces);
+        mergeMaterials(group,pieces);
         continue;
       }
       const doorFrameColor=w.exterior ? undefined : style?.trim==="veneer" ? "#b49a79" : "#e4dbcd";
@@ -119,7 +83,7 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
         const leafColor=w.exterior ? undefined : style?.trim==="veneer" ? "#b28760" : "#c4a984";
         piece(a+trim,b-trim,low+.008,high-trim,thickness,mat(spec.leaf_material,"veneer",false,leafColor));
         function finishDoor(){
-          mergeJoinery(pivot,leafPieces);
+          mergeMaterials(pivot,leafPieces);
           const hinge=fromEnd ? b-trim : a+trim;
           const origin=boxOnWall(w,hinge,hinge,0,0).position;
           pivot.position.fromArray(origin);
@@ -134,7 +98,7 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
           }
         }
         const openWidth=o.width-2*trim;
-        if(openWidth<.18 || o.height<.5){finishDoor();mergeJoinery(group,pieces);continue;}
+        if(openWidth<.18 || o.height<.5){finishDoor();mergeMaterials(group,pieces);continue;}
         const rose=Math.min(.049,openWidth*.20,o.height*.18);
         const inset=Math.min(.075,openWidth*.27);
         const slides=spec.operation==="sliding";
@@ -174,7 +138,7 @@ export function buildDetails(plan, cap, mat = palette(plan.design.materials), st
           piece(a + trim, b - trim, at - trim / 2, at + trim / 2, depth, frame);
         }
       }
-      mergeJoinery(group,pieces);
+      mergeMaterials(group,pieces);
     }
   return { root, parts, doors };
 }

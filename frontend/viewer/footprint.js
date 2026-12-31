@@ -77,7 +77,10 @@ export function footprint(plan) {
   for(let i=ring.length-1;i>=0;i--){
     const j=(i+ring.length-1)%ring.length,a=ring[j],p=ring[i],b=ring[(i+1)%ring.length];
     if([0,1].some(k=>a[k]===p[k] && b[k]===p[k])){
-      if(Math.abs(widths[j]-widths[i])>EPS || (p[0]-a[0])*(b[0]-p[0])+(p[1]-a[1])*(b[1]-p[1])<=0) return null;
+      if((p[0]-a[0])*(b[0]-p[0])+(p[1]-a[1])*(b[1]-p[1])<=0) return null;
+      // A collinear measured run can have multiple wall thicknesses.
+      // The visual roof must still cover the widest exterior face along the run.
+      widths[j]=Math.max(widths[j],widths[i]);
       ring.splice(i,1);widths.splice(i,1);
     }
   }
@@ -91,13 +94,15 @@ export function footprint(plan) {
     }
   }
   for(const w of plan.walls.filter(w=>!w.exterior)){
-    const dx=w.x2-w.x1,dy=w.y2-w.y1;
+    const dx=w.x2-w.x1,dy=w.y2-w.y1, length=Math.hypot(dx,dy);
     const splits=new Set([0,1]);
     for(const [x,y] of ring){
       for(const t of [dx?(x-w.x1)/dx:0,dy?(y-w.y1)/dy:0]) if(t>0 && t<1) splits.add(t);
     }
     const cuts=[...splits].sort((a,b)=>a-b);
     for(let i=1;i<cuts.length;i++){
+      // Rounding the perimeter vertices can leave a sub-tolerance sliver at a shared end.
+      if((cuts[i]-cuts[i-1])*length<=EPS) continue;
       const mid=(cuts[i]+cuts[i-1])/2;
       if(!inside(ring,w.x1+mid*dx,w.y1+mid*dy)) return null;
     }

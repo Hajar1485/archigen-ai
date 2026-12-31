@@ -2,7 +2,7 @@ import { BufferGeometry, Float32BufferAttribute } from "three";
 
 // Parement fermé à partir des bandes solides. Aux jonctions de bandes,
 // émettre seulement les portions de tableau qui donnent sur un vide.
-export function wallMeshGeometry(bands, thickness, inward = 0, finishes) {
+export function wallMeshGeometry(bands, thickness, inward = 0, finishes, paintIndex=1) {
   const positions = [], d = thickness / 2;
   const left = new Map(), right = new Map();
   for (const band of bands) {
@@ -48,7 +48,7 @@ export function wallMeshGeometry(bands, thickness, inward = 0, finishes) {
     }
     const sideFinishes=finishes?.get(side);
     if(!sideFinishes?.length) {
-      draw(a,b,bottom,top,side===inward && finishes ? 1 : 0);
+      draw(a,b,bottom,top,side===inward && finishes ? paintIndex : 0);
       return;
     }
     const spans=sideFinishes.filter(run=>run.start<b && run.end>a);
@@ -60,9 +60,9 @@ export function wallMeshGeometry(bands, thickness, inward = 0, finishes) {
       const covering=finish?.tileHeight ?? 0;
       if(covering>bottom && covering<top) {
         draw(start,end,bottom,covering,finish.tile);
-        draw(start,end,covering,top,1);
+        draw(start,end,covering,top,paintIndex);
       } else {
-        draw(start,end,bottom,top,covering>=top ? finish.tile : finish || side===inward ? 1 : 0);
+        draw(start,end,bottom,top,covering>=top ? finish.tile : finish || side===inward ? paintIndex : 0);
       }
     }
   }

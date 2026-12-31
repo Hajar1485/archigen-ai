@@ -1,9 +1,65 @@
 import * as THREE from "three";
 import { interiorPalette } from "./interior.js";
 import { furnitureParts } from "./furniture-models.js";
+import { livingRugs } from "./furniture-layout.js";
+
+function furnitureContact(group,items) {
+  const positions=[], colors=[], triangles=[];
+  for(const item of items){
+    const x=item.x+item.w/2, z=-item.y-item.h/2, start=positions.length/3;
+    positions.push(x,.008,z);
+    const alpha=item.kind==="chair"?.10:.24;
+    colors.push(.14,.12,.10,alpha);
+    for(let i=0;i<12;i++){
+      const angle=i*Math.PI/6;
+      positions.push(x+Math.cos(angle)*(item.w/2),.008,z-Math.sin(angle)*(item.h/2));
+      colors.push(.14,.12,.10,0);
+      triangles.push(start,start+i+1,start+(i+1)%12+1);
+    }
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute("color",new THREE.Float32BufferAttribute(colors,4));
+  geometry.setIndex(triangles);
+  const material=new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,toneMapped:false});
+  const mesh=new THREE.Mesh(geometry,material);
+  group.add(mesh);
+  return mesh;
+}
+
+function rugsMesh(group,rugs,finish) {
+  if(!rugs.length) return;
+  const positions=[], uv=[], colors=[];
+  const field=new THREE.Color("#a99c87"), border=new THREE.Color("#766d5d");
+  function patch(left,front,right,back,color){
+    for(const [x,y] of [[left,front],[right,front],[right,back],[left,front],[right,back],[left,back]]){
+      positions.push(x,.006,-y);uv.push(x,y);colors.push(color.r,color.g,color.b);
+    }
+  }
+  for(const {x,y,w,h} of rugs){
+    const t=.027;
+    patch(x,y,x+w,y+t,border);
+    patch(x,y+h-t,x+w,y+h,border);
+    patch(x,y+t,x+t,y+h-t,border);
+    patch(x+w-t,y+t,x+w,y+h-t,border);
+    patch(x+t,y+t,x+w-t,y+h-t,field);
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+  geometry.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));
+  geometry.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
+  geometry.computeVertexNormals();
+  const material=finish(null,"plaster").clone();
+  material.color.set(0xffffff);
+  material.vertexColors=true;
+  material.roughness=1;
+  const mesh=new THREE.Mesh(geometry,material);
+  mesh.receiveShadow=true;
+  group.add(mesh);
+}
 
 const textiles={
-  moderne:["#a7acaa","#a76c50"],
+  moderne:["#929f9c","#ad7153"],
   traditionnel:["#cec0a7","#8f6758"],
   mediterraneen:["#d8cbbb","#7e9284"],
   minimaliste:["#adada3","#636a69"]
@@ -38,7 +94,7 @@ function roundedBox(w,h,d,r) {
 
 function materials(finish,style) {
   const color=interiorPalette(style);
-  const [fabric,accent]=textiles[style] ?? ["#a7a899","#997762"];
+  const [fabric,accent]=textiles[style] ?? ["#919b92","#a86d52"];
   return {
     wood:finish(null,"wood",false,color.oak),
     fabric:finish(null,"plaster",false,fabric),
@@ -56,7 +112,7 @@ function materials(finish,style) {
   };
 }
 
-export function buildFurniture(group,placements,cap,finish,style) {
+export function buildFurniture(group,placements,cap,finish,style,plan) {
   const visible=placements.filter(item=>item.height<=cap);
   if(!visible.length) return;
   const base=materials(finish,style), shapes=new Map();
@@ -69,14 +125,14 @@ export function buildFurniture(group,placements,cap,finish,style) {
   }
   function add(geometry,material,at,scale,tilt,item,transparent){
     const buffers=material.transparent ? transparent : batches;
-    const bucket=buffers.get(material) ?? {position:[],normal:[],uv:[]};
+    const bucket=buffers.get(material) ?? {position:[],normal:[],uv:[],index:[]};
     buffers.set(material,bucket);
     const x=item.x+item.w/2,z=-item.y-item.h/2, yaw=item.turn*Math.PI/2;
     const a=geometry.attributes, indices=geometry.index;
     const min=new THREE.Vector3(-item.width/2,0,-item.depth/2);
     const max=new THREE.Vector3(item.width/2,item.height,item.depth/2);
-    for(let i=0;i<indices.count;i++){
-      const index=indices.getX(i);
+    const offset=bucket.position.length/3;
+    for(let index=0;index<a.position.count;index++){
       vector.fromBufferAttribute(a.position,index).multiply(scale);
       if(tilt) vector.applyAxisAngle(axisZ,tilt);
       vector.add(at);
@@ -91,6 +147,7 @@ export function buildFurniture(group,placements,cap,finish,style) {
       bucket.normal.push(normal.x,normal.y,normal.z);
       bucket.uv.push(a.uv.getX(index),a.uv.getY(index));
     }
+    for(let i=0;i<indices.count;i++) bucket.index.push(offset+indices.getX(i));
   }
   for(const item of visible){
     const localGlass=new Map(), unit=new THREE.Vector3(1,1,1);
@@ -114,13 +171,16 @@ export function buildFurniture(group,placements,cap,finish,style) {
   }
   for(const [material,arrays] of [...batches,...glass]){
     const geometry=new THREE.BufferGeometry();
-    for(const [name,data] of Object.entries(arrays)){
-      geometry.setAttribute(name,new THREE.Float32BufferAttribute(data,name==="uv"?2:3));
-    }
+    geometry.setAttribute("position",new THREE.Float32BufferAttribute(arrays.position,3));
+    geometry.setAttribute("normal",new THREE.Float32BufferAttribute(arrays.normal,3));
+    geometry.setAttribute("uv",new THREE.Float32BufferAttribute(arrays.uv,2));
+    geometry.setIndex(arrays.index);
     const mesh=new THREE.Mesh(geometry,material);
     mesh.castShadow=!material.transparent;
     mesh.receiveShadow=!material.transparent;
     group.add(mesh);
   }
   for(const value of shapes.values()) value.dispose();
+  if(plan) rugsMesh(group,livingRugs(plan,visible,cap),finish);
+  return furnitureContact(group,visible);
 }

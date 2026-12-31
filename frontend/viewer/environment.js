@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { boxFactory, palette } from "./materials.js";
 import { siteLayout, overlaps, randomSequence } from "./site-geometry.js";
 import { buildPlanting } from "./planting.js";
+import { mergeMaterials } from "./mesh-batches.js";
 
 // Cut a rectangular surface into disjoint strips around the opening.
 function subtract(r, hole) {
@@ -18,11 +19,13 @@ export function buildEnvironment(plan, surfaceLibrary) {
   const layout=siteLayout(plan), cfg=plan.design.site ?? {};
   const {plot,road,sidewalk,curbs,paths,gardens,vertical,streetClear,elevation:z}=layout;
   const root=new THREE.Group(), context=new THREE.Group(), boundary=new THREE.Group();
+  const surfaces=new Map([[root,[]],[context,[]],[boundary,[]]]);
   const box=boxFactory(), mat=palette(plan.design.materials, surfaceLibrary);
   const grass=mat(cfg.terrain_material,"grass"), paving=mat(cfg.paving_material,"paver");
   function surface(r, top, depth, material, group=root) {
     const mesh = box(group,[r.x+r.w/2,top-depth/2,-r.y-r.h/2],[r.w,depth,r.h],material,0,[r.x-plot.x,r.y-plot.y]);
     mesh.castShadow = top > z+.025;
+    surfaces.get(group).push(mesh);
     return mesh;
   }
   const fill=(r,holes)=>holes.reduce((parts,h)=>parts.flatMap(p=>subtract(p,h)),[r]);
@@ -106,6 +109,7 @@ export function buildEnvironment(plan, surfaceLibrary) {
     north:{x:plot.x+.12,y:plot.y+plot.h-.12,w:plot.w-.24,h:.12},
     south:{x:plot.x+.12,y:plot.y,w:plot.w-.24,h:.12}
   })) if(edge!==layout.edge && r.w>0 && r.h>0) for(const part of fill(r,obstacles)) surface(part,z+.65,.65,mat(null,"plaster"),boundary);
+  for(const [group,pieces] of surfaces) mergeMaterials(group,pieces);
   root.add(boundary,context);
   return {root,layout,boundary,context};
 }

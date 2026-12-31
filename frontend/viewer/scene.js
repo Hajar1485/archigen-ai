@@ -100,8 +100,11 @@ export class PlanScene {
           if(update.doorChanged) this.syncDoors();
           next=update.next;
         } else if(this.orbitTransition) next=this.advanceOrbit(now);
-        this.camera.near=this.walk.active ? .034 : Math.max(.004,this.camera.position.distanceTo(this.controls.target)/250);
-        this.camera.updateProjectionMatrix();
+        const near=this.walk.active ? .041 : Math.max(.004,this.camera.position.distanceTo(this.controls.target)/250);
+        if(near!==this.camera.near){
+          this.camera.near=near;
+          this.camera.updateProjectionMatrix();
+        }
         if(this.preset==="inside" || this.walk.active) this.updateDaylight();
         this.renderer.render(this.scene,this.camera);
         if(this.showStats) this.reportStats();
@@ -174,6 +177,7 @@ export class PlanScene {
     this.controls.minDistance = span*0.065;
     this.controls.maxDistance = this.camera.far*.8;
     this.cut = false;
+    this.shadowKey=null;
     this.display(state);
     this.view("iso");
   }
@@ -206,7 +210,7 @@ export class PlanScene {
     details.parts.exterior.visible=state.exterior;
     details.parts.interior.visible=state.interior;
     details.parts.furniture.visible=state.furniture && state.floors;
-    this.walk.world.configure(state.environment,state.details && details.parts.furniture.visible,
+    this.walk.world.configure(state.environment,details.parts.furniture.visible,
       state.cut?Math.min(.85,this.plan.height):this.plan.height);
     if(this.walk.active && !this.walk.world.valid(this.walk.pose)){
       if(!this.startWalk(this.walk.currentRoom?.id) && !this.startWalk()) this.exitWalk();
@@ -232,12 +236,12 @@ export class PlanScene {
     const direction = state.realistic ? sunDirection : new THREE.Vector3(-.92,1.25,.55).normalize();
     this.sun.position.copy(this.sun.target.position).addScaledVector(direction, this.shadowSpan*1.8);
     this.updateDaylight();
-    this.roof.root.visible=state.roof && !this.roof.warning;
+    this.roof.root.visible=state.roof && !state.cut && !this.roof.warning;
     const interior=this.model.interior;
     interior.root.visible=state.details;
     interior.ceiling.visible=state.roof && state.interior && !state.cut;
-    // Room ceilings still work when the exterior roof contour cannot be verified.
-    for(const panel of interior.ceiling.children) panel.castShadow=!this.roof.root.visible;
+    // The one-sided interior finish must never substitute for an exterior shadow caster.
+    if(this.model.furnitureContact) this.model.furnitureContact.visible=state.realistic && !state.wire;
     for(const [key,layer] of Object.entries(interior.layers)){
       layer.group.visible=state[key];
       layer.contact.visible=state.floors && state.realistic && !state.wire;
@@ -247,7 +251,10 @@ export class PlanScene {
     this.grid.position.y=state.environment?Math.min(-.002,this.environment.layout.elevation+.036):this.bounds.min.y-.003;
     this.ground.visible=!state.environment;
     this.showStats=state.stats;
-    this.renderer.shadowMap.needsUpdate=true;
+    const shadowKey=[this.roofOptions,state.cut,state.style,state.details,state.exterior,state.interior,
+      state.floors,state.furniture,state.environment,state.boundary,this.roof.root.visible,state.realistic,state.highQuality,state.wire].join("/");
+    if(this.shadowKey!==shadowKey) this.renderer.shadowMap.needsUpdate=true;
+    this.shadowKey=shadowKey;
     for(const group of [this.model.root,this.roof.root,this.environment.root]){
       group.traverse(mesh=>{
         if(mesh.isMesh) for(const material of [mesh.material].flat()) material.wireframe=state.wire;
@@ -302,12 +309,15 @@ export class PlanScene {
       return position.x>=x && position.x<=endX && -position.z>=y && -position.z<=endY;
     });
     const daylight=this.model?.daylight.get(room?.id) ?? .48;
-    this.renderer.toneMappingExposure = inside ? 1.22-.12*daylight : this.realistic ? .97 : 1;
-    this.ambient.color.set(this.realistic ? 0xe3edff : 0xf3f7ff);
-    this.ambient.groundColor.set(inside ? 0xdedbd2 : this.realistic ? 0xc6b7a2 : 0xc1b39c);
-    this.ambient.intensity = inside ? 1.32-.26*daylight : this.realistic ? .72 : 1.05;
+    const key=[this.realistic,Boolean(inside),daylight].join("/");
+    if(this.lightingKey===key) return;
+    this.lightingKey=key;
+    this.renderer.toneMappingExposure = inside ? 1.18-.17*daylight : this.realistic ? .97 : 1;
+    this.ambient.color.set(inside ? 0xe9eeff : this.realistic ? 0xe3edff : 0xf3f7ff);
+    this.ambient.groundColor.set(inside ? 0xcfc7b8 : this.realistic ? 0xc6b7a2 : 0xc1b39c);
+    this.ambient.intensity = inside ? 1.24-.34*daylight : this.realistic ? .72 : 1.05;
     this.sun.color.set(this.realistic ? 0xfff1dd : 0xffedd5);
-    this.sun.intensity = inside ? 2.7 : this.realistic ? 3.05 : 2.5;
+    this.sun.intensity = inside ? 2.85 : this.realistic ? 3.05 : 2.5;
     this.sun.shadow.intensity = this.realistic ? .92 : 1;
   }
 

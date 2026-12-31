@@ -5,6 +5,9 @@ import { doorDimensions } from "./geometry.js";
 export const WALK_RADIUS=.19;
 export const WALK_SPEED=1.35;
 const MAX_STEP=.045;
+const DOOR_STANDOFF=.075;
+const INDEX_REACH=WALK_RADIUS+DOOR_STANDOFF;
+const doorStandoff=angle=>DOOR_STANDOFF*Math.max(0,1-Math.abs(angle)/.23);
 const circle=Array.from({length:8},(_,i)=>[Math.cos(i*Math.PI/4),Math.sin(i*Math.PI/4)]);
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 const inRect=(p,r)=>p.x>=r[0]-1e-6 && p.y>=r[1]-1e-6 && p.x<=r[2]+1e-6 && p.y<=r[3]+1e-6;
@@ -26,6 +29,25 @@ function circleHits(p,r,b) {
   const n=Math.max(0,Math.abs(dx*b.uy-dy*b.ux)-b.across);
   return s*s+n*n<r*r;
 }
+function indexBoxes(boxes) {
+  if(boxes.length<12) return ()=>boxes;
+  const step=1.5, cells=new Map();
+  if(boxes.some(b=>b.along+b.across>30)) return ()=>boxes;
+  const empty=[];
+  for(const b of boxes){
+    const x=Math.abs(b.ux)*b.along+Math.abs(b.uy)*b.across+INDEX_REACH;
+    const y=Math.abs(b.uy)*b.along+Math.abs(b.ux)*b.across+INDEX_REACH;
+    for(let row=Math.floor((b.y-y)/step);row<=Math.floor((b.y+y)/step);row++){
+      for(let col=Math.floor((b.x-x)/step);col<=Math.floor((b.x+x)/step);col++){
+        const key=col+","+row;
+        if(!cells.has(key)) cells.set(key,[]);
+        cells.get(key).push(b);
+      }
+    }
+  }
+  return (p,r=0)=>r>INDEX_REACH?boxes:cells.get(Math.floor(p.x/step)+","+Math.floor(p.y/step)) ?? empty;
+}
+
 function boxesOverlap(a,b) {
   const extent=(r,x,y)=>r.along*Math.abs(x*r.ux+y*r.uy)+r.across*Math.abs(x*r.uy-y*r.ux);
   return [[a.ux,a.uy],[-a.uy,a.ux],[b.ux,b.uy],[-b.uy,b.ux]].every(([x,y])=>
@@ -56,7 +78,7 @@ export function createWalkWorld(plan,layout,furniture) {
   const zones=rooms.flatMap(r=>r.zones), doors=new Map(), bridges=[], walls=[];
   const outer=footprint(plan), building=rectOf(layout.building), plot=rectOf(layout.plot);
   const furnitureBoxes=furniture.map(item=>({...axisBox(item),height:item.height}));
-  let solidFurniture=[];
+  let solidFurniture=[], furnitureNear=indexBoxes(solidFurniture);
   const siteObjects=[...layout.objects.map(axisBox),...layout.plants.filter(p=>p.kind!=="shrub").map(p=>
     box(p.x,p.y,1,0,p.radius*.18,p.radius*.18))];
   let outdoors=false, furnished=false;
@@ -95,16 +117,24 @@ export function createWalkWorld(plan,layout,furniture) {
     const ux=(wall.ux*cos-wall.uy*sin)*direction, uy=(wall.ux*sin+wall.uy*cos)*direction;
     return box(hinge.x+ux*width/2,hinge.y+uy*width/2,ux,uy,width/2-inset,thickness/2+.025);
   }
+  const wallsNear=indexBoxes(walls), siteNear=indexBoxes(siteObjects), bridgesNear=indexBoxes(bridges);
+  for(const door of doors.values()) door.collision=leaf(door);
   function walkable(p) {
-    return inRoom(p) || (outdoors && onLand(p)) || bridges.some(b=>insideBox(p,b));
+    return inRoom(p) || (outdoors && onLand(p)) || bridgesNear(p).some(b=>insideBox(p,b));
   }
   function valid(p,r=WALK_RADIUS){
-    if(eye<.95 || !walkable(p) ||
-      circle.some(([x,y])=>!walkable({x:p.x+x*r,y:p.y+y*r}))) return false;
-    return !walls.some(b=>circleHits(p,r,b)) &&
-      !(furnished && solidFurniture.some(b=>circleHits(p,r,b))) &&
-      !(outdoors && siteObjects.some(b=>circleHits(p,r,b))) &&
-      ![...doors.values()].some(door=>circleHits(p,r,leaf(door)));
+    if(eye<.95 || wallsNear(p,r).some(b=>circleHits(p,r,b)) ||
+      (furnished && furnitureNear(p,r).some(b=>circleHits(p,r,b))) ||
+      (outdoors && siteNear(p,r).some(b=>circleHits(p,r,b))) || !walkable(p)) return false;
+    for(const door of doors.values()){
+      if(circleHits(p,r+doorStandoff(door.angle),door.collision)) return false;
+    }
+    const edge={x:p.x,y:p.y};
+    for(const [x,y] of circle){
+      edge.x=p.x+x*r; edge.y=p.y+y*r;
+      if(!walkable(edge)) return false;
+    }
+    return true;
   }
   function move(position,dx,dy){
     let p=position;
@@ -122,7 +152,7 @@ export function createWalkWorld(plan,layout,furniture) {
   }
   function swingClear(door,angle,visitor){
     const moving=leaf(door,angle,.035);
-    return !circleHits(visitor,WALK_RADIUS,moving) &&
+    return !circleHits(visitor,WALK_RADIUS+doorStandoff(angle),leaf(door,angle)) &&
       !walls.some(w=>w.wallId!==door.wall.id && boxesOverlap(w,moving)) &&
       !(furnished && solidFurniture.some(b=>boxesOverlap(b,moving))) &&
       !(outdoors && siteObjects.some(b=>boxesOverlap(b,moving))) &&
@@ -148,7 +178,7 @@ export function createWalkWorld(plan,layout,furniture) {
       if(Math.abs(delta)<1e-5) continue;
       const angle=door.angle+clamp(delta,-seconds*Math.PI*1.65,seconds*Math.PI*1.65);
       if(!swingClear(door,angle,visitor)) continue;
-      door.angle=angle;changed=true;
+      door.angle=angle;door.collision=leaf(door);changed=true;
     }
     return changed;
   }
@@ -161,8 +191,8 @@ export function createWalkWorld(plan,layout,furniture) {
         // Reject doors behind a different wall or a blocking piece of furniture.
         const hidden=Array.from({length:5},(_,i)=>({
           x:position.x+dx*(i+1)/6,y:position.y+dy*(i+1)/6
-        })).some(p=>walls.some(w=>w.wallId!==door.wall.id && insideBox(p,w)) ||
-          (furnished && solidFurniture.some(r=>insideBox(p,r))));
+        })).some(p=>wallsNear(p).some(w=>w.wallId!==door.wall.id && insideBox(p,w)) ||
+          (furnished && furnitureNear(p).some(r=>insideBox(p,r))));
         if(!hidden){best=door;distance=d;}
       }
     }
@@ -176,7 +206,7 @@ export function createWalkWorld(plan,layout,furniture) {
       const s=o.offset+o.width/2;
       for(const sign of [-1,1]){
         if(!inRoom(wallPoint(wall,s,-sign*(wall.thickness/2+.28)))) continue;
-        for(const distance of [1.15,.82,.50]){
+        for(const distance of [1.55,1.15,.82,.50]){
           const p=wallPoint(wall,s,sign*(wall.thickness/2+distance));
           if(onLand(p) && valid(p)) return {...p,yaw:Math.atan2(-sign*wall.uy,sign*wall.ux)};
         }
@@ -210,5 +240,6 @@ export function createWalkWorld(plan,layout,furniture) {
     configure(environment,visibleFurniture,cap=plan.height){
       outdoors=environment;furnished=visibleFurniture;
       solidFurniture=furnitureBoxes.filter(item=>item.height<=cap);
+      furnitureNear=indexBoxes(solidFurniture);
     }};
 }

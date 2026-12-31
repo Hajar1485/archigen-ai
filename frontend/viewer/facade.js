@@ -31,6 +31,8 @@ export function facadeDetails(group,plan,cap,style,layout,box,mat) {
       detail(a-band,a,o.sill,top,.046,trim);
       detail(b,b+band,o.sill,top,.046,trim);
       detail(a-band,b+band,top,top+band,.052,trim);
+      if(o.kind==="window" && o.sill>=.033) detail(a-band,b+band,o.sill-.033,o.sill,.064,
+        mat(null,"limestone",false,style.accent));
       if(o.kind==="door" && o.sill===0 && style.canopy && top>1.95){
         detail(a-.08,b+.08,top+.10,top+.20,style.canopy,trim,true);
         const rise=-layout.elevation-.012;

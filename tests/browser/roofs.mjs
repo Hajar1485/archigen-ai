@@ -8,10 +8,20 @@ await mkdir(out,{recursive:true});
 const browser=await chromium.launch({headless:true,channel:process.env.BROWSER_CHANNEL || "msedge",
   executablePath:process.env.BROWSER_EXECUTABLE});
 try {
-  const page=await browser.newPage({viewport:{width:1280,height:880},deviceScaleFactor:1});
+  const page=await browser.newPage({viewport:{width:1280,height:880},deviceScaleFactor:1,reducedMotion:"reduce"});
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.on("console",m=>{if(m.type()==="error") errors.push(m.text());});
+  await page.route("**/viewer/scene.js",async route=>{
+    const response=await route.fetch();
+    const body=(await response.text()).replace("this.host = host;","this.host = host; window.roofScene=this;");
+    await route.fulfill({response,body});
+  });
+  const visibility=()=>page.evaluate(()=>{
+    const scene=window.roofScene;
+    return [scene.roof.root.visible,scene.model.interior.ceiling.visible,
+      scene.model.interior.ceiling.children.some(mesh=>mesh.castShadow)];
+  });
   await page.goto((process.env.ARCHIGEN_URL ?? "http://127.0.0.1:8000")+"/?exemple=v2");
   const ready=()=>page.waitForSelector('#view3d[data-state="ready"] canvas');
   const option=(key,value)=>page.selectOption('[data-appearance="'+key+'"]',value);
@@ -29,6 +39,12 @@ try {
     assert.equal(await page.inputValue("#plan-json"),original);
   }
   await option("style","moderne");
+  assert.deepEqual(await visibility(),[true,true,false]);
+  await page.check('[data-layer="cut"]');
+  assert.deepEqual(await visibility(),[false,false,false]);
+  await shot("cutaway-no-phantom-roof");
+  await page.uncheck('[data-layer="cut"]');
+  assert.deepEqual(await visibility(),[true,true,false]);
   async function load(plan){
     await page.evaluate(raw=>{
       const freeze=o=>{if(o && typeof o==="object"){Object.values(o).forEach(freeze);Object.freeze(o);}};
@@ -55,6 +71,7 @@ try {
   const invalid=samplePlan("U");invalid.walls.pop();invalid.openings.pop();
   await load(invalid);
   assert.match(await page.locator("[data-provenance]").innerText(),/indisponible/);
+  assert.deepEqual(await visibility(),[false,true,false]);
   await shot("invalid");
   assert.deepEqual(errors,[]);
   console.log("15 roof and footprint combinations, 4 styles, roof-off and invalid contour passed.");

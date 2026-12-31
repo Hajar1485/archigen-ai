@@ -4,6 +4,7 @@ import { footprint, offsetRing, EPS } from "./footprint.js";
 import { roofPlanes, elevation } from "./roof-planes.js";
 import { levelRidges } from "./roof-ridges.js";
 import { styles } from "./styles.js";
+import { mergeMaterials } from "./mesh-batches.js";
 
 // Batch planar polygons by finish. UVs follow each face in physical metres.
 function faces(root) {
@@ -36,7 +37,9 @@ function faces(root) {
       g.setAttribute("uv",new THREE.Float32BufferAttribute(buffer.uv,2));
       g.computeVertexNormals();
       const mesh=new THREE.Mesh(g,material);
-      mesh.castShadow=mesh.receiveShadow=true; root.add(mesh);
+      mesh.castShadow=mesh.receiveShadow=true;
+      mesh.userData.roofShell=true;
+      root.add(mesh);
     }
   }
   return {face,finish};
@@ -146,6 +149,7 @@ export function buildRoof(plan,library,options={},layout) {
         dx?[.065,.065,inset+.045]:[inset+.045,.065,.065],metal);
     }
   }
+  mergeMaterials(root,[...root.children]);
   batch.finish();
   return {root,warning:"",note:note.trim(),kind,ring,patches};
 }

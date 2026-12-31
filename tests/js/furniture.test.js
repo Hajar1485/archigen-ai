@@ -93,6 +93,20 @@ test("a calibrated L-shaped space is treated as one room with an open circulatio
   assert.equal(coveredByZones({x:5.5,y:3.5,w:2,h:1},zones),false);
 });
 
+test("named imported space uses its floor union for viewer-only furnishing",()=>{
+  const input=samplePlan("L");
+  input.source="imported";
+  for(const room of input.rooms) room.type="other";
+  input.import_metadata={scale_status:"calibrated",meters_per_pixel:.028,scale_provenance:"Test",
+    spaces:[{id:"great-room",name:"GREAT ROOM",room_ids:input.rooms.map(room=>room.id)}]};
+  const before=JSON.stringify(input);
+  const plan=preparePlan(freeze(input));
+  const items=furnishPlan(plan);
+  assert.equal(items.filter(item=>item.kind==="sofa").length,1);
+  assert.ok(items.every(item=>coveredByZones(item,plan.floors.map(zone))));
+  assert.equal(JSON.stringify(input),before);
+});
+
 test("overlapping legacy floor zones still produce disjoint furniture footprints",()=>{
   const plan=preparePlan({rooms:[{id:"a",x:0,y:0,w:3.6,h:3.2,type:"bedroom"},
     {id:"b",x:.45,y:.36,w:3.6,h:3.2,type:"living"}]});

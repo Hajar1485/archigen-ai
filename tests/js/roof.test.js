@@ -21,7 +21,7 @@ for(const key of Object.keys(contours)) for(const kind of ["flat","gable","hip"]
     for(const mesh of roof.root.children){
       const pos=mesh.geometry.attributes.position;
       for(const value of pos.array) assert.ok(Number.isFinite(value));
-      if(mesh.geometry.type==="BoxGeometry") continue; // Separate ridge finish.
+      if(!mesh.userData.roofShell) continue; // Ridge and drainage trim do not define the shell.
       for(let i=0;i<pos.count;i+=3){
         const points=[i,i+1,i+2].map(j=>[pos.getX(j),-pos.getZ(j)]);
         const signed=area(points);
@@ -53,6 +53,30 @@ test("split and reversed walls trace the same footprint",()=>{
   raw.openings=raw.openings.filter(o=>o.wall_id!==w.id);
   raw.walls.push({...w,x2:4},{...w,id:"split",x1:12,x2:4});
   close(area(footprint(preparePlan(raw))),area(footprint(preparePlan(samplePlan("rectangle")))));
+});
+test("a split imported facade with mixed wall widths still has a closed roof contour",()=>{
+  const raw=samplePlan("rectangle"),w=raw.walls.shift();
+  raw.source="imported";
+  raw.import_metadata={scale_status:"calibrated",meters_per_pixel:.025,scale_provenance:"Printed fixture dimension"};
+  raw.openings=raw.openings.filter(o=>o.wall_id!==w.id);
+  raw.walls.push({...w,x2:4,thickness:.25},{...w,id:"split",x1:12,x2:4,thickness:.18});
+  const original=JSON.stringify(raw), plan=preparePlan(raw);
+  const roof=buildRoof(plan,library);
+  assert.equal(roof.warning,"");
+  assert.ok(roof.root.children.some(mesh=>mesh.userData.roofShell));
+  assert.equal(JSON.stringify(raw),original);
+  disposeTree(roof.root);
+});
+test("a measured partition ending on a snapped facade cannot invalidate the roof",()=>{
+  const raw=samplePlan("rectangle");
+  const shift=.00000004;
+  for(const wall of raw.walls){wall.x1+=shift;wall.x2+=shift;}
+  for(const room of raw.rooms) room.x+=shift;
+  raw.walls.push({id:"measured-partition",exterior:false,x1:5,y1:4,x2:12+shift,y2:4,thickness:.15});
+  const plan=preparePlan(raw);
+  assert.ok(footprint(plan));
+  raw.walls.at(-1).x2+=.002;
+  assert.equal(footprint(preparePlan(raw)),null);
 });
 test("open, branched, crossing and disconnected exteriors and rooms spanning a notch fail closed",()=>{
   for(const modify of [

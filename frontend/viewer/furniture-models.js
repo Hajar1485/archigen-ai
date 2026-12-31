@@ -123,8 +123,12 @@ export function furnitureParts(item, p, m) {
           cylinder(x,top-.006,z,.085,.012,m.hardware);
           cylinder(x,top-.002,z,.060,.004,m.black);
         }
-        panel(0,top*.68,d/2-.012,w*.82,top*.30,.022,m.screen);
-        handle(0,top*.82,d/2-.013,w*.70);
+        panel(0,top*.90,d/2-.014,w*.86,top*.11,.026,m.black);
+        for(const fraction of [-.31,-.14,.14,.31]){
+          box(fraction*w,top*.91,d/2-.008,.026,.026,.023,m.hardware,.006);
+        }
+        panel(0,top*.65,d/2-.012,w*.82,top*.29,.022,m.screen);
+        handle(0,top*.79,d/2-.013,w*.70);
         panel(0,top*.43,d/2-.012,w*.82,top*.088,.022,m.black);
       }
       break;

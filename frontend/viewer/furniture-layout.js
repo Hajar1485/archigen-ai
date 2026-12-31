@@ -35,6 +35,17 @@ const recipes={
 };
 const backed=new Set(["bed","wardrobe","sofa","tv","sinkCabinet","stove","fridge","counter","toilet","basin","shower"]);
 const optionalAccess=new Set(["bedside","coffee","tv"]);
+const kitchenUnits=new Set(["sinkCabinet","stove","fridge","counter"]);
+
+function labelledUse(name="") {
+  const label=(name ?? "").toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu,"").trim();
+  if(/^(?:chambre|bedroom)\b/.test(label)) return "bedroom";
+  if(/^(?:great room|living room|sejour|salon)\b/.test(label)) return "living";
+  if(/^(?:cuisine|kitchen)\b/.test(label)) return "kitchen";
+  if(/^(?:bath(?:room)?|salle de bains?)\b/.test(label)) return "bathroom";
+  if(/^(?:wc|toilettes?|powder room)\b/.test(label)) return "wc";
+  if(/^(?:dining room|salle a manger)\b/.test(label)) return "dining";
+}
 
 const edges=r=>[r.x,r.y,r.x+r.w,r.y+r.h];
 const pointInside=(r,x,y)=>x>=r.x-EPS && y>=r.y-EPS && x<=r.x+r.w+EPS && y<=r.y+r.h+EPS;
@@ -60,19 +71,20 @@ export function coveredByZones(rect,zones) {
 function zonesFor(plan) {
   const rooms=new Map(plan.floors.map(room=>[room.id,room]));
   const used=new Set(), spaces=[];
-  function add(group) {
+  function add(group,label) {
     for(const room of group) used.add(room.id);
     const zones=group.map(room=>{
       const [x,y,endX,endY]=roomBounds(room);
       return {x,y,w:endX-x,h:endY-y};
     });
-    const type=group.map(kindOf).find(kind=>Object.hasOwn(recipes,kind));
+    const type=group.map(kindOf).find(kind=>Object.hasOwn(recipes,kind)) ??
+      labelledUse(label) ?? group.map(room=>labelledUse(room.name)).find(Boolean);
     if(type || plan.design.furniture?.some(f=>group.some(room=>room.id===f.room_id))) spaces.push({group,zones,type});
   }
   for(const physical of plan.spaces ?? []){
     const group=physical.room_ids.map(id=>rooms.get(id)).filter(r=>r && !used.has(r.id));
     const uses=new Set(group.map(kindOf).filter(kind=>Object.hasOwn(recipes,kind)));
-    if(group.length && uses.size<=1) add(group);
+    if(group.length && uses.size<=1) add(group,physical.name);
   }
   for(const room of rooms.values()) if(!used.has(room.id)) add([room]);
   return spaces;
@@ -244,12 +256,24 @@ function paired(kind,variant,items) {
     x+fx*front+rx*side,y+fy*front+ry*side,turn);
   if(kind==="bedside") return [-1,1].map(side=>place(-anchor.depth/2+depth/2+.05,
     side*((anchor.width+width)/2+.055)));
-  if(kind==="coffee") return [0,-.35,.35].map(offset=>place((anchor.depth+depth)/2+.65,offset));
+  if(kind==="coffee") return [.54,.47,.65].flatMap(gap=>[0,-.35,.35].map(offset=>
+    place((anchor.depth+depth)/2+gap,offset)));
   // Chair fronts face the table. Leave space on the other side for approach.
   const away=(anchor.width+depth)/2+.046;
   return [-1,1].flatMap(side=>[-.29,.29].map(front=>place(front,side*away,(anchor.turn+(side===1?1:3))%4)))
     .concat([place((anchor.depth+depth)/2+.047,0,(anchor.turn+2)%4),
       place(-(anchor.depth+depth)/2-.047,0,anchor.turn)]);
+}
+
+function alignedKitchen(kind,[width,depth,height],items) {
+  return items.filter(item=>kitchenUnits.has(item.kind)).flatMap(anchor=>{
+    const [x,y]=center(anchor), [fx,fy]=forward[anchor.turn];
+    const difference=(depth-anchor.depth)/2;
+    return [-1,1].map(side=>{
+      const along=side*((width+anchor.width)/2+GAP+.004);
+      return makeItem(kind,width,depth,height,x+fx*difference+fy*along,y+fy*difference-fx*along,anchor.turn);
+    });
+  });
 }
 
 export function viewingPair(sofa,tv) {
@@ -271,22 +295,47 @@ function score(item,zones,bounds,items) {
       value+=cross*3+Math.abs(ahead-2.65)*.75;
     }
   }
-  if(["stove","fridge","counter"].includes(item.kind)){
-    const bases=items.filter(f=>["sinkCabinet","stove","fridge","counter"].includes(f.kind));
+  if(kitchenUnits.has(item.kind)){
+    const bases=items.filter(f=>kitchenUnits.has(f.kind));
     if(bases.length) value+=Math.min(...bases.map(base=>{
       const [bx,by]=center(base);
-      return Math.hypot(x-bx,y-by)*1.25+(item.turn===base.turn?0:1.5);
+      const [fx,fy]=forward[item.turn];
+      const back=Math.abs((x-bx)*fx+(y-by)*fy-(item.depth-base.depth)/2);
+      const gap=Math.abs((x-bx)*fy-(y-by)*fx)-(item.width+base.width)/2;
+      const aligned=item.turn===base.turn && back<.055 && gap>=0;
+      return aligned ? Math.min(gap,.9)*5 : Math.hypot(x-bx,y-by)*1.1+2.6;
     }));
     if(item.kind==="fridge"){
       const stove=bases.find(base=>base.kind==="stove" && base.turn===item.turn);
       if(stove){
         const [sx,sy]=center(stove), [fx,fy]=forward[item.turn];
         const gap=Math.abs((x-sx)*fy-(y-sy)*fx)-(item.width+stove.width)/2;
-        if(Math.abs((x-sx)*fx+(y-sy)*fy)<.18 && gap>=0) value+=Math.max(0,.49-gap)*5;
+        if(Math.abs((x-sx)*fx+(y-sy)*fy)<.18 && gap>=0) value+=Math.max(0,.61-gap)*15;
       }
     }
   }
   return value;
+}
+
+export function livingRugs(plan,placements,cap) {
+  const rugs=[];
+  for(const {group,zones,type} of zonesFor(plan)){
+    if(type!=="living") continue;
+    const sofa=placements.find(item=>item.kind==="sofa" && item.height<=cap && group.some(room=>room.id===item.room_id));
+    if(!sofa) continue;
+    const constraints=furnishingConstraints(plan,zones);
+    const [x,y]=center(sofa),[fx,fy]=forward[sofa.turn];
+    const options=[[sofa.width+.16,1.46],[1.52,1.14],[1.20,.86]];
+    for(const [width,depth] of options){
+      const distance=sofa.depth/2+depth/2-.14;
+      const rug=makeItem("rug",width,depth,.006,x+fx*distance,y+fy*distance,sofa.turn);
+      if(permitsFurniture(rug,zones,constraints,[])){
+        rugs.push(rug);
+        break;
+      }
+    }
+  }
+  return rugs;
 }
 
 export function furnishPlan(plan) {
@@ -315,7 +364,8 @@ export function furnishPlan(plan) {
         if(variant[2]>plan.height-.035) continue;
         const related=["bedside","coffee","chair"].includes(kind);
         const sofa=items.find(item=>item.kind==="sofa");
-        const candidates=(related?paired(kind,variant,items):candidateGrid(kind,variant,zones,bounds,constraints.structure))
+        const grid=related ? paired(kind,variant,items) : candidateGrid(kind,variant,zones,bounds,constraints.structure);
+        const candidates=(kitchenUnits.has(kind) ? [...alignedKitchen(kind,variant,items),...grid] : grid)
           .filter(item=>permitsFurniture(item,zones,constraints,[...items,...neighbors]) &&
             (kind!=="tv" || Boolean(sofa && viewingPair(sofa,item))));
         if(!related){

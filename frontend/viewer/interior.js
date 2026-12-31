@@ -98,7 +98,7 @@ export function interiorTrim(plan, cap, runs, colors, material) {
       const bounds=[minX,-maxY,maxX,-minY];
       // Restrict the translucent contact strip to the adjacent zone and stop at openings.
       for(const s of [start,end]){
-        for(const [d,a] of [[.011,.22],[.14,0]]){
+        for(const [d,a] of [[.011,.30],[.18,0]]){
           const p=point(s,d,.001);
           p[0]=Math.max(bounds[0],Math.min(bounds[2],p[0]));
           p[2]=Math.max(bounds[1],Math.min(bounds[3],p[2]));
@@ -132,7 +132,7 @@ export function interiorTrim(plan, cap, runs, colors, material) {
   if(ceilingFaces.length){
     const finish=material(null,"plaster",false,"#f2eee6");
     finish.emissive.set(0xf3f0e8);
-    finish.emissiveIntensity=.075;
+    finish.emissiveIntensity=.045;
     const mesh=buildBatch(ceiling,finish,ceilingFaces,ceilingUV,[],0);
     mesh.receiveShadow=true;
   }

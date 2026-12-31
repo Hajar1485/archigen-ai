@@ -63,7 +63,7 @@ export function buildModel(plan, cutaway = false, surfaceLibrary, styleId, layou
       })]));
       const materials=[material,painted,
         finish(null,"walltile",false,"#d6dfda"),finish(null,"walltile",false,colors.ceramic)];
-      const mesh = new THREE.Mesh(wallMeshGeometry(bands,wall.thickness,inward,finishes),materials);
+      const mesh = new THREE.Mesh(wallMeshGeometry(bands,wall.thickness,inward,finishes,painted===material ? 0 : 1),materials);
       mesh.position.set(wall.x1,0,-wall.y1);
       mesh.rotation.y = wall.angle;
       mesh.castShadow = mesh.receiveShadow = true;
@@ -75,8 +75,8 @@ export function buildModel(plan, cutaway = false, surfaceLibrary, styleId, layou
   const details=buildDetails(plan,cap,finish,styles[styleId]);
   if(styles[styleId] && layout) facadeDetails(details.parts.exterior,plan,cap,styles[styleId],layout,box,finish);
   const interior=interiorTrim(plan,cap,runs,colors,finish);
-  buildFurniture(details.parts.furniture,furniture,cap,finish,styleId);
+  const furnitureContact=buildFurniture(details.parts.furniture,furniture,cap,finish,styleId,plan);
   root.add(details.root,interior.root,details.parts.furniture);
   const daylight=new Map(plan.floors.map(room=>[room.id,daylightRatio(plan,room,runs)]));
-  return {root,layers,details,interior,daylight};
+  return {root,layers,details,interior,daylight,furnitureContact};
 }

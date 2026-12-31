@@ -21,7 +21,8 @@ test("closed entrance blocks movement and a hinged leaf opens a usable threshold
   const door=world.nearby(at,at.yaw);
   assert.equal(door.id,"entrance");
   const stopped=world.move(at,0,2.2);
-  assert.ok(stopped.y<.9);
+  const leafDepth=door.thickness/2+.025;
+  assert.ok(stopped.y<=door.path.y-WALK_RADIUS-leafDepth-.074);
   assert.ok(world.toggle(door,at));
   for(let i=0;i<24;i++) world.advanceDoors(.025,at);
   const inside=world.move(at,0,2.2);

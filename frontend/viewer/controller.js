@@ -19,7 +19,7 @@ export function connectViewer(root) {
     style:"", profile:"auto", terrace:true, environment:false, realistic:false, boundary:false, roof:false, details:true, furniture:true, wire:false, axes:false, highQuality:false, stats:false };
   function updateNotes() {
     root.querySelector('[data-layer="boundary"]').disabled=!state.environment;
-    root.querySelector('[data-layer="terrace"]').disabled=!state.roof || scene.roof.kind!=="flat";
+    root.querySelector('[data-layer="terrace"]').disabled=!state.roof || state.cut || scene.roof.kind!=="flat";
     const notes=[];
     if(state.environment) notes.push(scene.environment.layout.illustrativeExtent
       ? "Abords et limites illustratifs, sans valeur cadastrale."
@@ -27,7 +27,7 @@ export function connectViewer(root) {
     if(state.style || state.roof) notes.push("Détails illustratifs, sans validation structurelle.");
     if(state.furniture && state.floors && scene.furniture.length) notes.push("Mobilier illustratif, selon les dégagements disponibles.");
     if(state.details) notes.push("Menuiseries et finitions du plan ou de présentation. Plafonds et plinthes illustratifs.");
-    if(state.roof && !scene.roof.warning) {
+    if(state.roof && !state.cut && !scene.roof.warning) {
       const source=scene.plan.design.roof?.provenance??"assumed";
       const origins={measured:"mesurée",extracted:"extraite",manual:"spécifiée",inferred:"inférée",
         assumed:"supposée",illustrative:"illustrative"};
